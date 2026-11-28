@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("pandas")
 pytest.importorskip("h5py")
 
-from teehr_core.fetch import nwm, nwps, usgs
+from teehr_core.fetch import nrds, nwm, nwps, usgs
 from teehr_core.model.dataset_types import arrow_schema, timeseries_columns
 from tests.test_fetch_nwm import DAY, channel_rt
 from tests.test_fetch_nwm import bucket as bucket
@@ -47,7 +47,18 @@ def nwps_rows(_store):
     return nwps, got.rows, ["reference_time"]
 
 
-@pytest.mark.parametrize("case", [usgs_rows, nwm_forecast_rows, nwm_analysis_rows, nwps_rows])
+def nrds_rows(_store):
+    from tests.test_fetch_nrds import DAY as NRDS_DAY
+    from tests.test_fetch_nrds import troute
+
+    body = troute(NRDS_DAY + timedelta(hours=2), [[1.0, 2.0]], ids=(101,))
+    rows = nrds.rows(nrds.File("k", NRDS_DAY, None, "VPU_01"), body, nrds.pa.array([101]))
+    return nrds, rows, ["reference_time"]
+
+
+@pytest.mark.parametrize(
+    "case", [usgs_rows, nwm_forecast_rows, nwm_analysis_rows, nwps_rows, nrds_rows]
+)
 def test_rows_are_v1_timeseries_rows(case, bucket, units):
     source, rows, optional = case(bucket)
     assert rows.num_rows
