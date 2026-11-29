@@ -22,6 +22,7 @@ import contextlib
 import hashlib
 import itertools
 import json
+import logging
 import multiprocessing
 from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -61,6 +62,8 @@ __all__ = [
 ]
 
 Method = Literal["iid", "circular_block", "stationary", "year_block"]
+
+log = logging.getLogger("teehr_core.bootstrap")
 
 #: Upper bound on weights held at once (replicates x pairs); replicates are chunked.
 _WEIGHT_BUDGET = 20_000_000
@@ -369,7 +372,12 @@ def _in_slices(
     the same as all at once.
     """
     jobs: list[dict[str, Any]] = []
-    for g0, g1 in _slices(bounds, parts):
+    cuts = _slices(bounds, parts)
+    log.info(
+        "bootstrap: %s rows, %s groups in %d slices, %d worker(s)", f"{int(bounds[-1]):,}",
+        f"{bounds.size - 1:,}", len(cuts), min(workers, len(cuts)),
+    )  # fmt: skip
+    for g0, g1 in cuts:
         lo, hi = int(bounds[g0]), int(bounds[g1])
 
         def part(a: npt.NDArray[Any] | None, lo: int = lo, hi: int = hi) -> Any:

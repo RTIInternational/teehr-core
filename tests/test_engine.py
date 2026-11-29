@@ -1,6 +1,7 @@
 """End-to-end engine tests on the committed fixtures."""
 
 import json
+import logging
 import re
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -363,6 +364,29 @@ def test_reduce_keeps_condition_levels_apart_and_rolls_up(hydro: Catalog) -> Non
     whole = [r for r in rows if r["grouping"] == "all"]
     per_bin = [r for r in rows if r["grouping"] == "bin"]
     assert len(whole) == 1 and whole[0]["count"] == sum(r["count"] for r in per_bin)
+
+
+def test_each_step_logs_its_rows_and_time(hydro: Catalog, caplog: pytest.LogCaptureFixture) -> None:
+    """One INFO line a step, so a run's log shows where its rows and time go."""
+    conditions = {"name": "flow", "fn": "conditions", "levels": {"high": "primary_value > 0"}}
+    with caplog.at_level(logging.INFO, logger="teehr_core"):
+        engine.evaluate(
+            spec_dict(
+                fields=[*REDUCE_FIELDS, conditions],
+                reduce={"by": WINDOW, "stats": ["max"]},
+                aggregate=[{
+                    "group_by": ["flow", "stat"], "rollup": ["bin"], "metrics": ["count"],
+                    "bootstrap": {"method": "iid", "reps": 10, "seed": 1, "min_count": 2},
+                }],
+            ),
+            hydro,
+        )  # fmt: skip
+    steps = [m.split(":")[0] for m in caplog.messages]
+    assert steps == [
+        "paired", "fields", "conditions flow", "reduce", "grouping sets (2)",
+        "metrics (1, 10 groups)", "bootstrap (iid, 10 reps)",
+    ]  # fmt: skip
+    assert all(m.endswith("s)") and "rows" in m for m in caplog.messages)
 
 
 def test_lead_time_bins_sort_by_time(hydro: Catalog) -> None:
