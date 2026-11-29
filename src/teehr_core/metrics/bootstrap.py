@@ -71,6 +71,10 @@ PARALLEL_MIN_ROWS = 200_000
 #: Slices of groups per worker process, so uneven slices even out.
 _SLICES_PER_WORKER = 4
 
+#: Replicates a pass over a slice's weights should hold at least: groups are sliced so it
+#: fits the budget (fixed costs per pass, e.g. sorting for medians, are paid per chunk).
+_MIN_CHUNK = 64
+
 
 @dataclass(frozen=True)
 class BootstrapSettings:
@@ -210,7 +214,7 @@ def bootstrap_intervals(
     years: IntArray | None = None,
     periods: IntArray | None = None,
     workers: int | None = None,
-    _chunk: int | None = None,
+    _sliced: bool = False,
 ) -> dict[MetricRequest, FloatArray]:
     """Bootstrap quantiles of each metric per group: ``(len(quantiles), groups)``.
 
@@ -233,21 +237,28 @@ def bootstrap_intervals(
 
     Groups are independent, so with ``workers`` (default: the CPUs this process may use,
     :func:`~teehr_core.engine.memory.container_cpus`) above 1 and enough rows, slices of
-    them are bootstrapped in worker processes at once, with the same results.
+    them are bootstrapped in worker processes at once, with the same results. Large
+    inputs are bootstrapped in slices of groups either way, each small enough to hold
+    many replicates' weights at once.
     """
     n_groups = len(group_keys)
     sizes = np.bincount(gid, minlength=n_groups)
     if np.any(np.diff(gid) < 0):
         raise ValueError("rows must be sorted by group")
     bounds = np.concatenate([[0], np.cumsum(sizes)])
-    chunk = _chunk or max(1, min(settings.reps, _WEIGHT_BUDGET // max(obs.size, 1)))
+    chunk = max(1, min(settings.reps, _WEIGHT_BUDGET // max(obs.size, 1)))
     if workers is None:
         from teehr_core.engine.memory import container_cpus  # (engine imports this module)
 
         workers = container_cpus()
-    if workers > 1 and n_groups > 1 and obs.size >= PARALLEL_MIN_ROWS:
-        return _in_workers(
-            workers, bounds, chunk, requests, obs, pred, gid, group_keys, block_rows,
+    # Slices: enough for the workers, and small enough for _MIN_CHUNK replicates a pass.
+    per_slice = _WEIGHT_BUDGET // min(settings.reps, _MIN_CHUNK)
+    parts = -(-obs.size // per_slice)
+    if workers > 1 and obs.size >= PARALLEL_MIN_ROWS:
+        parts = max(parts, workers * _SLICES_PER_WORKER)
+    if not _sliced and n_groups > 1 and parts > 1:
+        return _in_slices(
+            workers, parts, bounds, requests, obs, pred, gid, group_keys, block_rows,
             settings, columns, cases, years, periods,
         )  # fmt: skip
     case_of_row = np.arange(obs.size) if cases is None else cases
@@ -331,14 +342,14 @@ def _slices(bounds: IntArray, parts: int) -> list[tuple[int, int]]:
 
 
 def _slice_intervals(kwargs: dict[str, Any]) -> dict[MetricRequest, FloatArray]:
-    """One slice's intervals, in a worker process (one at a time there)."""
-    return bootstrap_intervals(**kwargs, workers=1)
+    """One slice's intervals (in a worker process, one at a time there)."""
+    return bootstrap_intervals(**kwargs, workers=1, _sliced=True)
 
 
-def _in_workers(
+def _in_slices(
     workers: int,
+    parts: int,
     bounds: IntArray,
-    chunk: int,
     requests: Sequence[MetricRequest],
     obs: FloatArray,
     pred: FloatArray,
@@ -351,13 +362,14 @@ def _in_workers(
     years: IntArray | None,
     periods: IntArray | None,
 ) -> dict[MetricRequest, FloatArray]:
-    """:func:`bootstrap_intervals` for slices of the groups in worker processes, joined.
+    """Run :func:`bootstrap_intervals` on slices of the groups and join them.
 
-    Each group's draws come from its own seed, and every slice chunks replicates as the
-    whole would, so the result is the same as in one process.
+    In worker processes when there are ``workers``, else one after another. Each group's
+    draws come from its own seed, in a fixed order whatever the chunking, so the result is
+    the same as all at once.
     """
     jobs: list[dict[str, Any]] = []
-    for g0, g1 in _slices(bounds, workers * _SLICES_PER_WORKER):
+    for g0, g1 in _slices(bounds, parts):
         lo, hi = int(bounds[g0]), int(bounds[g1])
 
         def part(a: npt.NDArray[Any] | None, lo: int = lo, hi: int = hi) -> Any:
@@ -369,14 +381,16 @@ def _in_workers(
             "block_rows": block_rows[g0:g1], "settings": settings,
             "columns": None if columns is None else {k: v[lo:hi] for k, v in columns.items()},
             "cases": part(cases), "years": part(years), "periods": part(periods),
-            "_chunk": chunk,
         })  # fmt: skip
-    # forkserver: workers start from a clean process, not a copy of this one's threads
-    # (DuckDB's among them).
-    context = multiprocessing.get_context("forkserver")
-    with ProcessPoolExecutor(min(workers, len(jobs)), mp_context=context) as pool:
-        parts = list(pool.map(_slice_intervals, jobs))
-    return {r: np.concatenate([p[r] for p in parts], axis=1) for r in requests}
+    if workers > 1 and len(jobs) > 1:
+        # forkserver: workers start from a clean process, not a copy of this one's
+        # threads (DuckDB's among them).
+        context = multiprocessing.get_context("forkserver")
+        with ProcessPoolExecutor(min(workers, len(jobs)), mp_context=context) as pool:
+            done = list(pool.map(_slice_intervals, jobs))
+    else:
+        done = [_slice_intervals(job) for job in jobs]
+    return {r: np.concatenate([p[r] for p in done], axis=1) for r in requests}
 
 
 class NotSegmentable(Exception):

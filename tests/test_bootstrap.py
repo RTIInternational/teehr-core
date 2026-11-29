@@ -202,6 +202,29 @@ def test_worker_processes_give_the_same_intervals(
         np.testing.assert_allclose(many[r], one[r], rtol=1e-12, equal_nan=True)
 
 
+def test_large_inputs_go_in_slices_with_the_same_intervals(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Above the weights budget, groups are bootstrapped in slices (each holding many
+    replicates a pass), even in one process; chunking doesn't change the draws."""
+    from teehr_core.metrics import bootstrap
+
+    groups, n = 12, 50
+    obs, pred, gid = series(n, groups)
+    keys = [("gage", g) for g in range(groups)]
+    blocks = np.full(groups, 3)
+    periods = np.tile(np.arange(n), groups)
+    reqs = [MetricRequest("relative_median"), MetricRequest("kling_gupta_efficiency")]
+    s = settings(method="stationary", min_count=2)
+    whole = bootstrap_intervals(reqs, obs, pred, gid, keys, blocks, s, periods=periods, workers=1)
+    sliced = []
+    real = bootstrap._in_slices
+    monkeypatch.setattr(bootstrap, "_in_slices", lambda *a: sliced.append(a[1]) or real(*a))
+    monkeypatch.setattr(bootstrap, "_WEIGHT_BUDGET", 64 * 100)  # 100 rows a slice
+    small = bootstrap_intervals(reqs, obs, pred, gid, keys, blocks, s, periods=periods, workers=1)
+    assert sliced == [6]
+    for r in reqs:
+        np.testing.assert_allclose(small[r], whole[r], rtol=1e-12, equal_nan=True)
+
+
 def test_slices_cover_every_group_once() -> None:
     from teehr_core.metrics.bootstrap import _slices
 
