@@ -5,6 +5,8 @@ Ported from VeriRace (``verirace/engine/duckdb_backend.py`` at 668ab7d).
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -88,6 +90,22 @@ from teehr_core.spec.models import (
 from teehr_core.sql import lit, q
 
 __all__ = ["DuckDBBackend", "EvaluationResult"]
+
+#: One INFO line per engine step (rows in and out, seconds): enough to see where a run's
+#: time and rows go. Silent unless the application turns INFO on for ``teehr_core``.
+log = logging.getLogger("teehr_core.engine")
+
+
+def _step(name: str, started: float, rows_in: int | None, rows_out: int | None) -> float:
+    """Log a step's rows and time; return now (the next step's start)."""
+    now = time.monotonic()
+    if rows_in is None or rows_in == rows_out:
+        log.info("%s: %s rows (%.1fs)", name, f"{rows_out:,}", now - started)
+    else:
+        log.info("%s: %s -> %s rows (%.1fs)", name, f"{rows_in:,}", f"{rows_out:,}",
+                 now - started)  # fmt: skip
+    return now
+
 
 #: Value columns pairing reads itself (others pass through with a role prefix).
 #: ``period_start`` and ``period_end`` are absolute periods' windows (ADR-0009): pairs
@@ -272,27 +290,42 @@ class DuckDBBackend:
         """Pair, add fields and filter: everything before aggregation."""
         con = self._connect()
         try:
+            t = time.monotonic()
             pairs = self._pair(con, plan)
+            t = _step("paired", t, None, pairs.num_rows)
             conditions = [f for f in plan.spec.fields if isinstance(f, ConditionsField)]
             for f in plan.spec.fields:
                 if not isinstance(f, ConditionsField):
                     pairs = self._add_field(con, pairs, f, plan)
+            if plan.spec.fields:
+                t = _step("fields", t, None, pairs.num_rows)
             # Copies last: series fields (exceedance, events, change) must see each pair
             # once, and conditions may use any field.
             for c in conditions:
+                n = pairs.num_rows
                 pairs = self.expand_conditions(con, pairs, c)
+                t = _step(f"conditions {c.name}", t, n, pairs.num_rows)
             if plan.spec.filter is not None:
                 where = to_duckdb(plan.spec.filter)
+                n = pairs.num_rows
                 pairs = self._sql(con, pairs, f"SELECT * FROM t WHERE {where}")
+                t = _step("filter", t, n, pairs.num_rows)
             if plan.spec.pair.common_sample and len(plan.predicted) > 1:
+                n = pairs.num_rows
                 pairs = self._sql(con, pairs, _common_sample_sql(len(plan.predicted)))
+                t = _step("common sample", t, n, pairs.num_rows)
             if plan.spec.reduce is not None:
+                n = pairs.num_rows
                 pairs = self._sql(con, pairs, reduce_sql(plan.spec, pairs.column_names))
+                t = _step("reduce", t, n, pairs.num_rows)
             first = plan.spec.aggregate[0]
             if first.grouping_sets:
                 only = first.finest_set() if self.finest_set_only else None
                 sets = None if only is None else [only]
+                n = pairs.num_rows
                 pairs = self.expand_grouping_sets(con, pairs, first, sets)
+                _step(f"grouping sets ({len(sets or first.grouping_sets)})", t, n,
+                      pairs.num_rows)  # fmt: skip
             return pairs
         finally:
             con.close()
@@ -1154,6 +1187,7 @@ class DuckDBBackend:
         obs = fetched["primary_value"].astype(np.float64, copy=False)
         sim = fetched["secondary_value"].astype(np.float64, copy=False)
         del fetched
+        started = time.monotonic()
 
         columns_in = {c: _numeric(rows, c) for c in metric_columns} if rows is not None else {}
         case_ids = None
@@ -1181,6 +1215,8 @@ class DuckDBBackend:
         }
         for m, value in zip(stage.metrics, values, strict=True):
             columns[m.output_name()] = _metric_array(m.name, value[0])
+        started = _step(f"metrics ({len(requests)}, {n_groups:,} groups)", started, None,
+                        obs.size)  # fmt: skip
         if boot is None:
             table = _apply_guards(pa.table(columns), stage, obs, gid)
             del gid, obs, sim, columns_in  # skill and its test read the pairs again
@@ -1216,6 +1252,7 @@ class DuckDBBackend:
         for m, interval in zip(stage.bootstrapped(), intervals, strict=True):
             for name, qv in zip(boot.columns(m.output_name()), interval, strict=True):
                 columns[name] = _metric_array(m.name, qv, interval=True)
+        _step(f"bootstrap ({boot.method}, {boot.reps} reps)", started, None, obs.size)
         return self._skill(con, pairs, _apply_guards(pa.table(columns), stage, obs, gid), stage)
 
     def _skill(
