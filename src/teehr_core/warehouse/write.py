@@ -9,6 +9,7 @@ lineage). Catalog errors (a refused commit, a conflict) are PyIceberg's own.
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+from pyiceberg.exceptions import CommitFailedException
 from pyiceberg.expressions import (
     AlwaysTrue,
     And,
@@ -17,7 +18,7 @@ from pyiceberg.expressions import (
     In,
     LessThanOrEqual,
 )
-from pyiceberg.table import Table
+from pyiceberg.table import Table, TableProperties
 from pyiceberg.table.upsert_util import create_match_filter
 
 from teehr_core.warehouse.conform import keep_unprovided
@@ -91,13 +92,49 @@ def upsert(table: Table, data: pa.Table, properties: dict[str, str] | None = Non
     return _snapshot_id(table)
 
 
+#: Times :func:`insert_missing` checks again after another writer's commit got in first.
+INSERT_ATTEMPTS = 10
+
+
+def _no_retries(table: Table) -> Table:
+    """Return a copy of the table whose commit fails on a conflict, without PyIceberg's retry.
+
+    That retry rebases the commit onto the newer snapshot without checking it again. Only this
+    copy's properties change; the catalog's don't.
+    """
+    properties = {**table.metadata.properties, TableProperties.COMMIT_NUM_RETRIES: "0"}
+    metadata = table.metadata.model_copy(update={"properties": properties})
+    return Table(table.name(), metadata, table.metadata_location, table.io, table.catalog,
+                 table.config)  # fmt: skip
+
+
 def insert_missing(table: Table, data: pa.Table, properties: dict[str, str] | None = None) -> int:
     """Insert the rows whose key isn't in the table yet, leaving existing rows alone.
 
-    Returns how many were inserted (none: no commit).
+    Returns how many were inserted (none: no commit). Writers at once (a scheduled ingest
+    during a backfill) may find the same keys missing: when another's commit gets in first,
+    this one reloads the table and checks again, so a key is inserted once. (PyIceberg's own
+    retry would append it again: an append doesn't conflict.)
+
+    Examples
+    --------
+    >>> insert_missing(series, pa.table({"series_key": ["usgs-01646500"]}))  # doctest: +SKIP
+    1
     """
-    result = table.upsert(data, when_matched_update_all=False, snapshot_properties=properties or {})
-    return result.rows_inserted
+    for attempt in range(INSERT_ATTEMPTS):
+        once = _no_retries(table)
+        try:
+            result = once.upsert(
+                data, when_matched_update_all=False, snapshot_properties=properties or {}
+            )
+            if result.rows_inserted:  # committed: the catalog's metadata, as PyIceberg's own
+                table.metadata, table.metadata_location = once.metadata, once.metadata_location
+            return result.rows_inserted
+        except CommitFailedException:
+            if attempt == INSERT_ATTEMPTS - 1:
+                raise
+            table.refresh()
+    raise AssertionError("unreachable")
 
 
 def merge(
