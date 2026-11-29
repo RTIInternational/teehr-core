@@ -132,6 +132,28 @@ def test_lead_time_bin_edges(hydro: Catalog) -> None:
 
 
 @pytest.mark.parametrize(
+    ("bins", "want"),
+    [
+        # A lead on an edge goes to the bin it ends: 3 h in (0h, 3h], 12 h in (3h, 12h].
+        ({"edges": ["PT0H", "PT3H", "PT12H"]}, {"(0h, 3h]": 3, "(3h, 12h]": 9, "(12h, inf)": 6}),
+        ({"edges": ["PT1H", "PT7H"]}, {"(-inf, 1h]": 1, "(1h, 7h]": 6, "(7h, inf)": 11}),
+        ({"width": "PT6H"}, {"(0h, 6h]": 6, "(6h, 12h]": 6, "(12h, 18h]": 6}),
+    ],
+)
+def test_lead_time_bins_closed_right(hydro: Catalog, bins: dict, want: dict) -> None:
+    result = engine.evaluate(
+        spec_dict(
+            fields=[{"name": "b", "fn": "lead_time_bins", "closed": "right", **bins}],
+            aggregate=[{"group_by": ["b"], "metrics": ["count"]}],
+        ),
+        hydro,
+    )
+    # Short-range leads are 1..18 h, 3 gages x 2 runs; bins in lead-time order.
+    assert result.table["b"].to_pylist() == list(want)
+    assert result.table["count"].to_pylist() == [n * 3 * 2 for n in want.values()]
+
+
+@pytest.mark.parametrize(
     ("field", "want"),
     [
         ({"part": "year"}, ["2024", "2024", "2025", "2025", None]),

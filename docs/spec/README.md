@@ -139,7 +139,7 @@ Values pair when the spans of time they cover are the same: each dataset (or ser
       metrics: [count, kge]
   ```
 
-- `fn: lead_time_bins`: lead time (`value_time - reference_time`) as labels like `[0h, 6h)`. Give `width` (e.g. `PT6H`) or `edges` (e.g. `[PT0S, PT24H, PT72H]`; leads past the last edge fall in `[72h, inf)`).
+- `fn: lead_time_bins`: lead time (`value_time - reference_time`) as labels like `[0h, 6h)`. Give `width` (e.g. `PT6H`) or `edges` (e.g. `[PT0S, PT24H, PT72H]`; leads past the last edge fall in `[72h, inf)`). `closed` is the end each bin includes: `left` (default, `[0h, 6h)`) or `right` (`(0h, 6h]`, so a forecast's hourly leads 1-6 share a bin; past the last edge is `(72h, inf)`).
 - `fn: exceedance`: each value's exceedance probability within its series, `rank / (n + 1)` with the largest value first (ties share the lower rank). `side: primary` (default) ranks each primary series; `side: secondary` ranks each forecast (dataset, series, reference time, member or quantile). Use it to filter or group by flow regime, e.g. `filter: "p_obs <= 0.1"` for high flows.
 - `fn: events`: runs of values at or above `threshold` (a value with its unit, `{value: v, unit: u}`; `{quantile: q}` of each series' own values in the evaluated window, or `{column: c}`, a pair column such as a `percentile` field, for a threshold from each series' whole record). Every pair inside an event gets the event's id (`<series>@<start>`), others null; `merge_gap` joins runs separated by at most that long (the gap included), and `min_duration` drops shorter events. `side` as for `exceedance`. Group by the field to score each event, or filter `ev IS NOT NULL` to score only events:
 
