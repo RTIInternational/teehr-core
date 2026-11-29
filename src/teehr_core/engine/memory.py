@@ -107,10 +107,8 @@ def container_cpus() -> int:
     explicit = os.environ.get("TEEHR_CORE_WORKERS")
     if explicit:
         return max(1, int(explicit))
-    try:
-        cpus = len(os.sched_getaffinity(0))
-    except AttributeError:  # macOS
-        cpus = os.cpu_count() or 1
+    affinity = getattr(os, "sched_getaffinity", None)  # Linux; not macOS
+    cpus = len(affinity(0)) if affinity else os.cpu_count() or 1
     quota = _cgroup_cpus()
     if quota is not None:
         cpus = min(cpus, max(1, int(quota)))

@@ -330,10 +330,9 @@ def _slices(bounds: IntArray, parts: int) -> list[tuple[int, int]]:
     return [(int(a), int(b)) for a, b in itertools.pairwise(cuts) if b > a]
 
 
-def _slice_intervals(args: tuple) -> dict[MetricRequest, FloatArray]:
+def _slice_intervals(kwargs: dict[str, Any]) -> dict[MetricRequest, FloatArray]:
     """One slice's intervals, in a worker process (one at a time there)."""
-    *arrays, chunk = args
-    return bootstrap_intervals(*arrays, workers=1, _chunk=chunk)
+    return bootstrap_intervals(**kwargs, workers=1)
 
 
 def _in_workers(
@@ -357,19 +356,21 @@ def _in_workers(
     Each group's draws come from its own seed, and every slice chunks replicates as the
     whole would, so the result is the same as in one process.
     """
-    jobs = []
+    jobs: list[dict[str, Any]] = []
     for g0, g1 in _slices(bounds, workers * _SLICES_PER_WORKER):
         lo, hi = int(bounds[g0]), int(bounds[g1])
 
         def part(a: npt.NDArray[Any] | None, lo: int = lo, hi: int = hi) -> Any:
             return None if a is None else a[lo:hi]
 
-        jobs.append((
-            requests, obs[lo:hi], pred[lo:hi], gid[lo:hi] - g0, list(group_keys[g0:g1]),
-            block_rows[g0:g1], settings,
-            None if columns is None else {k: v[lo:hi] for k, v in columns.items()},
-            part(cases), part(years), part(periods), chunk,
-        ))  # fmt: skip
+        jobs.append({
+            "requests": requests, "obs": obs[lo:hi], "pred": pred[lo:hi],
+            "gid": gid[lo:hi] - g0, "group_keys": list(group_keys[g0:g1]),
+            "block_rows": block_rows[g0:g1], "settings": settings,
+            "columns": None if columns is None else {k: v[lo:hi] for k, v in columns.items()},
+            "cases": part(cases), "years": part(years), "periods": part(periods),
+            "_chunk": chunk,
+        })  # fmt: skip
     # forkserver: workers start from a clean process, not a copy of this one's threads
     # (DuckDB's among them).
     context = multiprocessing.get_context("forkserver")
