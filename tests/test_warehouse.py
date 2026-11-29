@@ -124,6 +124,16 @@ def test_insert_missing_leaves_existing_rows(table) -> None:
     assert stored(table) == [("a", 0, 1.0), ("b", 0, 2.0)]
 
 
+def test_insert_missing_by_two_writers_at_once_inserts_once(catalog, table) -> None:
+    """Writers that loaded the table before either inserted (a scheduled ingest during a
+    backfill) both find the key missing; the second's commit conflicts, and must check
+    again rather than append it a second time (PyIceberg's own retry would)."""
+    late = catalog.load_table(table.name())  # loaded before the first writer commits
+    assert wh.insert_missing(table, rows(("b", 0, 2.0))) == 1
+    assert wh.insert_missing(late, rows(("b", 0, 2.0), ("c", 0, 3.0))) == 1  # only c
+    assert stored(catalog.load_table(table.name())) == [("b", 0, 2.0), ("c", 0, 3.0)]
+
+
 def test_merge_changes_only_provided_columns(catalog) -> None:
     columns = [
         {"name": "series_key", "type": "string", "required": True},
