@@ -119,6 +119,32 @@ def test_each_commit_loads_the_tables_again(catalog, monkeypatch):
     assert (written.batches, written.series_added) == (2, 2)
 
 
+def test_first_commit_loads_the_tables_again(catalog, monkeypatch):
+    """A source can take longer than the credentials last to yield its first batch.
+
+    E.g. a fetch waiting out an API's hourly quota.
+    """
+    loaded = []
+    load = catalog.load_table
+
+    def tracked(identifier):
+        loaded.append(load(identifier))
+        return loaded[-1]
+
+    class Expired:
+        def __getattr__(self, name):
+            raise OSError("expired credentials")
+
+    def batches():
+        for table in loaded:
+            table.io = Expired()
+        yield rows(("a", 0, 1.0))
+
+    monkeypatch.setattr(catalog, "load_table", tracked)
+    written = write_timeseries(catalog, "p", "flow", batches(), producer="test")
+    assert (written.batches, written.series_added) == (1, 1)
+
+
 def test_writing_again_replaces_and_adds_nothing(catalog):
     write_timeseries(catalog, "p", "flow", rows(("a", 0, 1.0)), producer="test")
     again = write_timeseries(catalog, "p", "flow", rows(("a", 0, 5.0)), producer="test")
