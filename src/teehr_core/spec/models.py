@@ -419,14 +419,18 @@ class PercentileField(_Model):
 class LeadTimeBinsField(_Model):
     """Lead time (``value_time - reference_time``) binned into labelled intervals.
 
-    Labels look like ``[0h, 6h)``. Give either a fixed ``width`` or explicit ``edges``;
-    with edges, lead times past the last edge fall in ``[last, inf)``.
+    Give either a fixed ``width`` or explicit ``edges``. ``closed`` is the end each bin
+    includes: ``left`` (default) labels bins ``[0h, 6h)``, ``right`` labels them
+    ``(0h, 6h]`` (a forecast's first six hourly leads, 1-6, share one bin). With edges,
+    lead times before the first edge fall in ``(-inf, first)`` (``(-inf, first]``), and
+    past the last in ``[last, inf)`` (``(last, inf)``).
     """
 
     name: Identifier
     fn: Literal["lead_time_bins"]
     width: Duration | None = None
     edges: list[Duration] | None = None
+    closed: Literal["left", "right"] = "left"
 
     @model_validator(mode="after")
     def _check(self) -> LeadTimeBinsField:

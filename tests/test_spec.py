@@ -112,6 +112,10 @@ def test_output_names() -> None:
         ({"fields": [{"name": "Bad Name", "expr": "1"}]}, "pattern"),
         ({"fields": [{"name": "b", "fn": "lead_time_bins"}]}, "exactly one"),
         (
+            {"fields": [{"name": "b", "fn": "lead_time_bins", "width": "PT6H", "closed": "both"}]},
+            "closed",
+        ),
+        (
             {"fields": [{"name": "b", "fn": "lead_time_bins", "edges": ["PT6H", "PT1H"]}]},
             "increasing",
         ),

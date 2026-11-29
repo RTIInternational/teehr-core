@@ -1587,8 +1587,8 @@ def bin_fields(spec: EvaluationSpec) -> frozenset[str]:
 
 def _bin_start(col: str) -> str:
     """Return SQL for a lead-time bin label's start in minutes (``(-inf, …)`` first)."""
-    number = f"TRY_CAST(regexp_extract({col}, '^\\[(-?[0-9]+)', 1) AS DOUBLE)"
-    scale = f"CASE WHEN regexp_matches({col}, '^\\[-?[0-9]+h') THEN 60 ELSE 1 END"
+    number = f"TRY_CAST(regexp_extract({col}, '^[\\[(](-?[0-9]+)', 1) AS DOUBLE)"
+    scale = f"CASE WHEN regexp_matches({col}, '^[\\[(]-?[0-9]+h') THEN 60 ELSE 1 END"
     return f"CASE WHEN starts_with({col}, '(-inf') THEN -1e300 ELSE {number} * {scale} END"
 
 
@@ -1616,14 +1616,22 @@ def lead_time_bins(pairs: pa.Table, f: LeadTimeBinsField) -> pa.Array:
     lead_us = vt - rt
     us = 1_000_000
 
+    right = f.closed == "right"
+
     def label(a: timedelta | None, b: timedelta | None) -> str:
         lo = "-inf" if a is None else format_hours_label(a)
         hi = "inf" if b is None else format_hours_label(b)
-        return f"[{lo}, {hi})" if a is not None else f"({lo}, {hi})"
+        opening = "(" if right or a is None else "["
+        closing = "]" if right and b is not None else ")"
+        return f"{opening}{lo}, {hi}{closing}"
 
     if f.width is not None:
         width_us = int(parse_duration(f.width).total_seconds()) * us
-        idx = np.floor_divide(lead_us, width_us)
+        # Right-closed: a lead on an edge belongs to the bin it ends.
+        if right:
+            idx = -np.floor_divide(-lead_us, width_us) - 1
+        else:
+            idx = np.floor_divide(lead_us, width_us)
         uniq, inverse = np.unique(idx[valid], return_inverse=True)
         names = [
             label(
@@ -1636,7 +1644,7 @@ def lead_time_bins(pairs: pa.Table, f: LeadTimeBinsField) -> pa.Array:
         assert f.edges is not None
         edges = [parse_duration(e) for e in f.edges]
         edges_us = np.array([int(e.total_seconds()) * us for e in edges], dtype=np.int64)
-        idx = np.searchsorted(edges_us, lead_us, side="right") - 1
+        idx = np.searchsorted(edges_us, lead_us, side="left" if right else "right") - 1
         uniq, inverse = np.unique(idx[valid], return_inverse=True)
         names = [
             label(None, edges[0])
