@@ -1,5 +1,7 @@
 """Shared components, weighted evaluation and bootstrap intervals."""
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -158,6 +160,56 @@ def test_intervals_are_deterministic_and_partition_independent() -> None:
     other = bootstrap_intervals(reqs, obs, pred, gid, keys, blocks, settings(seed=1))
     assert not np.array_equal(full[reqs[0]], other[reqs[0]])
     assert group_seed(42, ("a",)) != group_seed(42, ("b",))
+
+
+@pytest.mark.parametrize(
+    ("method", "by"),
+    [
+        ("stationary", "periods"),  # the NWM Diagnostics specs
+        ("circular_block", None),
+        ("iid", "cases"),  # ensemble members resampled together
+        ("year_block", "years"),
+    ],
+)
+def test_worker_processes_give_the_same_intervals(
+    monkeypatch: pytest.MonkeyPatch, method: str, by: str | None
+) -> None:
+    """Slices of groups bootstrapped in worker processes join to one process's result,
+    whether a slice takes the row-range or the weights path."""
+    from teehr_core.metrics import bootstrap
+
+    monkeypatch.setattr(bootstrap, "PARALLEL_MIN_ROWS", 0)
+    groups, n = 23, 40
+    obs, pred, gid = series(n, groups)
+    keys = [("gage", g, "(0h, 6h]") for g in range(groups)]
+    blocks = np.full(groups, 3)
+    extra: dict = {}
+    if by == "periods":
+        extra["periods"] = np.tile(np.arange(n) // 2, groups)  # two pairs a day
+    elif by == "cases":
+        extra["cases"] = np.tile(np.arange(n) // 4, groups)
+    elif by == "years":
+        extra["years"] = np.tile(2000 + np.arange(n) // 5, groups)
+    reqs = [MetricRequest(m) for m in (
+        "nash_sutcliffe_efficiency", "kling_gupta_efficiency", "relative_median",
+        "maximum", "pearson_correlation",
+    )]  # fmt: skip
+    s = settings(method=method, min_count=2, min_years=2)
+    one = bootstrap_intervals(reqs, obs, pred, gid, keys, blocks, s, workers=1, **extra)
+    many = bootstrap_intervals(reqs, obs, pred, gid, keys, blocks, s, workers=3, **extra)
+    for r in reqs:
+        assert np.isfinite(one[r]).any()
+        np.testing.assert_allclose(many[r], one[r], rtol=1e-12, equal_nan=True)
+
+
+def test_slices_cover_every_group_once() -> None:
+    from teehr_core.metrics.bootstrap import _slices
+
+    bounds = np.concatenate([[0], np.cumsum([5, 0, 100, 1, 1, 50, 0])])
+    for parts in (1, 2, 3, 7, 20):
+        cut = _slices(bounds, parts)
+        assert cut[0][0] == 0 and cut[-1][1] == 7 and len(cut) <= parts
+        assert all(a[1] == b[0] for a, b in itertools.pairwise(cut))
 
 
 def test_small_groups_and_undefined_replicates_are_null() -> None:

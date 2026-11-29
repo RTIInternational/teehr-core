@@ -15,6 +15,7 @@ from pathlib import Path
 __all__ = [
     "RUN_SHARE",
     "container_bytes",
+    "container_cpus",
     "default_memory_limit",
     "peak_mb",
     "reset_peak",
@@ -69,6 +70,49 @@ def default_memory_limit(share: float | None = None) -> str:
     if explicit:
         return explicit
     return f"{int(container_bytes() * (share or _MEMORY_SHARE)) // 2**20}MB"
+
+
+def _cgroup_cpus() -> float | None:
+    """Return the tightest cgroup v2 CPU quota on this process, in CPUs (None: none)."""
+    try:
+        rel = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1]
+    except (OSError, IndexError):
+        return None
+    quotas = []
+    path = Path("/sys/fs/cgroup") / rel.lstrip("/")
+    for directory in (path, *path.parents):
+        try:
+            quota, period = (directory / "cpu.max").read_text().split()
+        except (OSError, ValueError):
+            continue
+        if quota != "max":
+            quotas.append(int(quota) / int(period))
+        if directory == Path("/sys/fs/cgroup"):
+            break
+    return min(quotas) if quotas else None
+
+
+def container_cpus() -> int:
+    """Return the CPUs this process may use (at least 1).
+
+    ``TEEHR_CORE_WORKERS`` if set, else the CPUs it may run on, capped by its cgroup quota.
+    A Kubernetes pod with a CPU request and no limit has no quota, so it sees the
+    node's CPUs; whoever starts it can set ``TEEHR_CORE_WORKERS`` to its request.
+
+    Examples
+    --------
+    >>> container_cpus() >= 1
+    True
+    """
+    explicit = os.environ.get("TEEHR_CORE_WORKERS")
+    if explicit:
+        return max(1, int(explicit))
+    affinity = getattr(os, "sched_getaffinity", None)  # Linux; not macOS
+    cpus = len(affinity(0)) if affinity else os.cpu_count() or 1
+    quota = _cgroup_cpus()
+    if quota is not None:
+        cpus = min(cpus, max(1, int(quota)))
+    return max(1, cpus)
 
 
 def reset_peak() -> bool:
