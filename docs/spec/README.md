@@ -383,6 +383,7 @@ This adds `root_mean_square_error_q05`, `root_mean_square_error_q95`, `nash_sutc
 | `min_count` | 30 | Groups with fewer pairs get null intervals (with blocks of days or months, and `year_block`: pairs that have both values). |
 | `year_start_month` | 10 | `year_block`: the month years start in (10 = US water year, 1 = calendar year). |
 | `min_years` | 5 | `year_block`: groups spanning fewer years get null intervals. |
+| `metrics` | all but `count` | The stage's metrics (names or aliases) that get intervals. Each costs about as much as the others together divided by their number, so leave out those whose intervals aren't needed (`relative_median`, which can't be drawn from blocks, costs several times the rest). |
 
 - **Shared resamples:** every metric in the stage uses the same resamples, so intervals are consistent across metrics.
 - **Reproducible:** each group's resamples depend only on `seed` and the group's key values, not on how a run splits work across units or processes.

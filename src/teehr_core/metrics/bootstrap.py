@@ -78,6 +78,11 @@ _SLICES_PER_WORKER = 4
 #: fits the budget (fixed costs per pass, e.g. sorting for medians, are paid per chunk).
 _MIN_CHUNK = 64
 
+#: Weights a pass holds (replicates x pairs), so its arrays stay in CPU cache: passes are
+#: memory-bound, and ~1M cells (8 MB) ran ~25% faster than the 20M budget. Slices of
+#: groups are sized so a pass still holds _MIN_CHUNK replicates.
+_PASS_CELLS = 1_048_576
+
 
 @dataclass(frozen=True)
 class BootstrapSettings:
@@ -249,13 +254,14 @@ def bootstrap_intervals(
     if np.any(np.diff(gid) < 0):
         raise ValueError("rows must be sorted by group")
     bounds = np.concatenate([[0], np.cumsum(sizes)])
-    chunk = max(1, min(settings.reps, _WEIGHT_BUDGET // max(obs.size, 1)))
+    chunk = max(1, min(settings.reps, _PASS_CELLS // max(obs.size, 1)))
     if workers is None:
         from teehr_core.engine.memory import container_cpus  # (engine imports this module)
 
         workers = container_cpus()
-    # Slices: enough for the workers, and small enough for _MIN_CHUNK replicates a pass.
-    per_slice = _WEIGHT_BUDGET // min(settings.reps, _MIN_CHUNK)
+    # Slices: enough for the workers, and small enough for _MIN_CHUNK replicates a
+    # cache-sized pass.
+    per_slice = _PASS_CELLS // min(settings.reps, _MIN_CHUNK)
     parts = -(-obs.size // per_slice)
     if workers > 1 and obs.size >= PARALLEL_MIN_ROWS:
         parts = max(parts, workers * _SLICES_PER_WORKER)

@@ -249,6 +249,32 @@ def test_expressions_are_stored_as_written() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("names", "want"),
+    [
+        (None, ["average_primary", "kling_gupta_efficiency", "relative_bias"]),  # all but count
+        (["kge", "relative_bias"], ["kling_gupta_efficiency", "relative_bias"]),  # aliases too
+    ],
+)
+def test_bootstrap_metrics_choose_the_intervals(names: list[str] | None, want: list[str]) -> None:
+    boot: dict[str, Any] = {"method": "iid"} | ({"metrics": names} if names else {})
+    spec = load_spec({**BASE, "aggregate": [
+        {"metrics": ["count", "average", "kge", "relative_bias"], "bootstrap": boot}
+    ]})  # fmt: skip
+    assert [m.output_name() for m in spec.aggregate[0].bootstrapped()] == want
+
+
+@pytest.mark.parametrize(
+    ("names", "problem"),
+    [(["nope"], "aren't this stage's metrics"), (["count"], "count can't vary")],
+)
+def test_bootstrap_metrics_must_be_the_stages(names: list[str], problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        load_spec({**BASE, "aggregate": [
+            {"metrics": ["count", "kge"], "bootstrap": {"method": "iid", "metrics": names}}
+        ]})  # fmt: skip
+
+
 def test_json_schema_is_serializable() -> None:
     schema = json_schema()
     assert schema["properties"]["version"]["const"] == 1

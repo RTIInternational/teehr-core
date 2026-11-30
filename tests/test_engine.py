@@ -389,6 +389,22 @@ def test_each_step_logs_its_rows_and_time(hydro: Catalog, caplog: pytest.LogCapt
     assert all(m.endswith("s)") and "rows" in m for m in caplog.messages)
 
 
+def test_bootstrap_metrics_limit_the_intervals(hydro: Catalog) -> None:
+    """Only the listed metrics get intervals, and they're the ones every metric would get."""
+    boot = {"method": "iid", "reps": 50, "seed": 3, "min_count": 2}
+    stage = {"group_by": ["primary_series_key"], "metrics": ["count", "rmse", "kge", "nse"]}
+
+    def run(extra: dict[str, Any]) -> pa.Table:
+        aggregate = [{**stage, "bootstrap": {**boot, **extra}}]
+        return engine.evaluate(spec_dict(aggregate=aggregate), hydro).table
+
+    every, some = run({}), run({"metrics": ["kge"]})
+    intervals = [c for c in some.column_names if c.endswith(("_q05", "_q95"))]
+    assert intervals == ["kling_gupta_efficiency_q05", "kling_gupta_efficiency_q95"]
+    for c in intervals:
+        assert some[c].to_pylist() == every[c].to_pylist()
+
+
 def test_lead_time_bins_sort_by_time(hydro: Catalog) -> None:
     """Bins come out in lead-time order ([6h, 12h) before [12h, 18h)), in every stage."""
     result = engine.evaluate(
