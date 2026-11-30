@@ -530,3 +530,42 @@ def test_group_seed_encodes_keys_as_the_shared_standard() -> None:
     )
     fraction = datetime(2024, 1, 1, 0, 0, 0, 500_000, tzinfo=UTC)
     assert group_seed(0, [fraction]) == expected('[0,"2024-01-01T00:00:00.5Z"]')
+
+
+def test_many_small_groups_laid_out_together_equal_the_weights(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every group's blocks at once (sums, extremes, weights) give each group's own
+    intervals: groups of all sizes, empty ones too, blocks that wrap."""
+    import teehr_core.metrics.bootstrap as bootstrap
+
+    rng = np.random.default_rng(5)
+    sizes = rng.integers(0, 40, 60)
+    sizes[[3, 17]] = 0
+    sizes[-1] = 25  # (a trailing empty group the engine never makes)
+    gid = np.repeat(np.arange(sizes.size), sizes)
+    obs = rng.gamma(2.0, 50.0, gid.size) + 1
+    pred = obs * rng.normal(1.05, 0.2, gid.size)
+    obs[rng.random(gid.size) < 0.05] = np.nan
+    reqs = [MetricRequest(name) for name in [*SEGMENTED, *WEIGHTED]]
+    keys = [(g,) for g in range(sizes.size)]
+    args = (reqs, obs, pred, gid, keys, np.full(sizes.size, 6), settings(method="stationary"))
+    laid_out = bootstrap_intervals(*args, workers=1)
+    monkeypatch.setattr(bootstrap, "_pieces", lambda *a: None)
+    each = bootstrap_intervals(*args, workers=1)
+    for r in reqs:
+        np.testing.assert_allclose(laid_out[r], each[r], rtol=1e-12, atol=1e-12, equal_nan=True)
+
+
+def test_range_queries_match_brute_force() -> None:
+    """Range minima and maxima from the stacked sparse table, empty ranges included."""
+    from teehr_core.metrics.bootstrap import _range, _sparse_table
+
+    rng = np.random.default_rng(2)
+    v = rng.random(100)
+    lo = rng.integers(0, 100, 500)
+    hi = np.minimum(100, lo + rng.integers(0, 40, 500))
+    for fn, empty, brute in ((np.minimum, np.inf, np.min), (np.maximum, -np.inf, np.max)):
+        got = _range(_sparse_table(v, fn), lo, hi, fn, empty)
+        want = [brute(v[a:b]) if b > a else empty for a, b in zip(lo, hi, strict=True)]
+        np.testing.assert_array_equal(got, want)
