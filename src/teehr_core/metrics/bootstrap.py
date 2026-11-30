@@ -295,18 +295,22 @@ def bootstrap_intervals(
     fast = {} if pieces is None else _segment_replicates(requests, obs, pred, gid, pieces, settings)
     dense = [r for r in requests if r not in fast]
 
-    streams = [_Streams(group_seed(settings.seed, key)) for key in group_keys]
+    layout = None if pieces is None or not dense else _layout(pieces, settings.reps)
+    streams = [] if layout else [_Streams(group_seed(settings.seed, k)) for k in group_keys]
     draws: dict[MetricRequest, list[FloatArray]] = {r: [fast[r]] for r in fast}
     draws.update({r: [] for r in dense})
     done = 0 if dense else settings.reps
     while done < settings.reps:
         size = min(chunk, settings.reps - done)
-        weights = np.zeros((size, obs.size))
-        for g in range(n_groups):
-            lo, hi = bounds[g], bounds[g + 1]
-            n_cases = int(local[g].max()) + 1 if hi > lo else 0
-            counts = resample_counts(streams[g], n_cases, int(block_rows[g]), method, size)
-            weights[:, lo:hi] = counts[:, local[g]]
+        if layout is not None:  # the blocks already drawn, every group at once
+            weights = layout.weights(done, size, obs.size)
+        else:
+            weights = np.zeros((size, obs.size))
+            for g in range(n_groups):
+                lo, hi = bounds[g], bounds[g + 1]
+                n_cases = int(local[g].max()) + 1 if hi > lo else 0
+                counts = resample_counts(streams[g], n_cases, int(block_rows[g]), method, size)
+                weights[:, lo:hi] = counts[:, local[g]]
         values = compute_metrics(dense, obs, pred, gid, n_groups, weights, columns)
         for r in dense:
             draws[r].append(values[r])
@@ -475,6 +479,89 @@ def _pieces(
     return out
 
 
+@dataclass(frozen=True)
+class _Layout:
+    """Every group's blocks as ranges of the slice's rows, flat, group by group.
+
+    Block ``j`` is rows ``[a1, b1)`` plus ``[w, b2)`` (its wrapped part, empty unless
+    it wraps), of replicate ``rep``; ``starts`` are where each (group, replicate)'s
+    blocks begin, group-major. Sums, extremes and weights of every group are then a
+    few array operations, not a loop over groups.
+    """
+
+    groups: IntArray
+    reps: int
+    a1: IntArray
+    b1: IntArray
+    w: IntArray
+    b2: IntArray
+    rep: IntArray
+    starts: IntArray
+    #: The blocks that wrap (few): only they have a second range.
+    wraps: IntArray
+    #: Each group's first row, and each block's group's place among them plus one: its
+    #: rows' offset in :meth:`prefix`.
+    los: IntArray
+    pad: IntArray
+
+    def prefix(self, v: FloatArray) -> FloatArray:
+        """Prefix sums of ``v`` that restart near 0 at each group.
+
+        Before each group's rows goes a slot of minus the previous group's total, so a
+        block's sum is as exact as from its group's own prefix sums. Index row ``i`` of
+        a block as ``i + pad``.
+        """
+        if not self.los.size:
+            return np.zeros(v.size + 1)
+        totals = np.add.reduceat(v, self.los)
+        slots = np.concatenate([[0.0], -totals[:-1]])
+        return np.concatenate([[0.0], np.cumsum(np.insert(v, self.los, slots))])
+
+    def per_group(self, blocks: FloatArray, fn: np.ufunc, out: FloatArray) -> FloatArray:
+        """Reduce each (group, replicate)'s blocks with ``fn`` into ``out[:, groups]``."""
+        if self.groups.size:
+            reduced = fn.reduceat(blocks, self.starts)
+            out[:, self.groups] = reduced.reshape(self.groups.size, self.reps).T
+        return out
+
+    def weights(self, first: int, size: int, n_rows: int) -> FloatArray:
+        """How often replicates ``first .. first + size`` draw each row: ``(size, rows)``."""
+        take = (self.rep >= first) & (self.rep < first + size)
+        row = (self.rep[take] - first) * (n_rows + 1)
+        a1, b1, w, b2 = self.a1[take], self.b1[take], self.w[take], self.b2[take]
+        wraps = b2 > w
+        at = np.concatenate([row + a1, row + b1, row[wraps] + w[wraps], row[wraps] + b2[wraps]])
+        step = np.concatenate([np.ones(a1.size), -np.ones(a1.size), np.ones(int(wraps.sum())),
+                               -np.ones(int(wraps.sum()))])  # fmt: skip
+        marks = np.bincount(at, weights=step, minlength=size * (n_rows + 1))
+        return np.cumsum(marks.reshape(size, n_rows + 1), axis=1)[:, :n_rows]
+
+
+def _layout(pieces: dict[int, _Pieces], reps: int) -> _Layout:
+    """Lay out ``pieces`` (each group's ``reps`` replicates) for :class:`_Layout`."""
+    groups = np.array(sorted(pieces), dtype=np.int64)
+    names = ("a1", "b1", "w", "b2", "rep", "starts", "pad")
+    parts: dict[str, list[IntArray]] = {k: [] for k in names}
+    base = 0
+    for place, g in enumerate(groups.tolist()):
+        p = pieces[g]
+        k = p.a1.size
+        parts["pad"].append(np.full(k, place + 1, dtype=np.int64))
+        parts["a1"].append(p.lo + p.a1)
+        parts["b1"].append(p.lo + p.b1)
+        parts["w"].append(np.full(k, p.lo, dtype=np.int64))
+        parts["b2"].append(p.lo + p.b2)
+        parts["rep"].append(np.repeat(np.arange(reps, dtype=np.int64), np.diff(p.offsets)))
+        parts["starts"].append(base + p.offsets[:-1])
+        base += k
+    flat = {
+        k: np.concatenate(v).astype(np.int64) if v else np.zeros(0, np.int64)
+        for k, v in parts.items()
+    }
+    los = np.array([pieces[g].lo for g in groups.tolist()], dtype=np.int64)
+    return _Layout(groups, reps, **flat, wraps=np.flatnonzero(flat["b2"] > flat["w"]), los=los)
+
+
 def _segment_replicates(
     requests: Sequence[MetricRequest],
     obs: FloatArray,
@@ -524,7 +611,7 @@ class SegmentStats:
         self.obs, self.pred, self.gid, self.n_groups = obs, pred, gid, n_groups
         self.replicates = replicates
         self._keep = keep
-        self._pieces = pieces
+        self._layout = _layout(pieces, replicates)
         self._cache: dict[str, FloatArray] = {}
         #: Components in the order they were computed (each appears once).
         self.computed: list[str] = []
@@ -555,21 +642,21 @@ class SegmentStats:
     def gsum(self, x: FloatArray | float) -> FloatArray:
         """Sum per (replicate, group) of a per-pair array, over each replicate's draws."""
         v = self._values(x, 0.0)
-        out = np.zeros((self.replicates, self.n_groups))
-        for g, p in self._pieces.items():
-            prefix = np.concatenate([[0.0], np.cumsum(v[p.lo : p.hi])])
-            blocks = prefix[p.b1] - prefix[p.a1] + prefix[p.b2]
-            out[:, g] = np.add.reduceat(blocks, p.offsets[:-1])
-        return out
+        lay = self._layout
+        prefix, pad = lay.prefix(v), lay.pad
+        blocks = prefix[lay.b1 + pad] - prefix[lay.a1 + pad]
+        wr = lay.wraps
+        blocks[wr] += prefix[lay.b2[wr] + pad[wr]] - prefix[lay.w[wr] + pad[wr]]
+        return lay.per_group(blocks, np.add, np.zeros((self.replicates, self.n_groups)))
 
     def _extreme(self, x: FloatArray, fn: np.ufunc, empty: float) -> FloatArray:
         v = self._values(x, empty)
-        out = np.full((self.replicates, self.n_groups), empty)
-        for g, p in self._pieces.items():
-            levels = _sparse_table(v[p.lo : p.hi], fn)
-            first = _range(levels, p.a1, p.b1, fn, empty)
-            wrapped = _range(levels, np.zeros_like(p.b2), p.b2, fn, empty)
-            out[:, g] = fn.reduceat(fn(first, wrapped), p.offsets[:-1])
+        lay = self._layout
+        levels = _sparse_table(v, fn)  # blocks stay within their group's rows
+        blocks = _range(levels, lay.a1, lay.b1, fn, empty)
+        wr = lay.wraps
+        blocks[wr] = fn(blocks[wr], _range(levels, lay.w[wr], lay.b2[wr], fn, empty))
+        out = lay.per_group(blocks, fn, np.full((self.replicates, self.n_groups), empty))
         return np.where(np.isinf(out), np.nan, out)  # no pairs drawn
 
     def gmin(self, x: FloatArray) -> FloatArray:
@@ -602,19 +689,24 @@ def _sparse_table(v: FloatArray, fn: np.ufunc) -> list[FloatArray]:
 def _range(
     levels: list[FloatArray], lo: IntArray, hi: IntArray, fn: np.ufunc, empty: float
 ) -> FloatArray:
-    """``fn`` over values ``[lo, hi)`` for each pair of bounds (``empty`` if none)."""
-    out = np.full(lo.shape, empty)
+    """``fn`` over values ``[lo, hi)`` for each pair of bounds (``empty`` if none).
+
+    The levels are stacked into one table, so every range is two gathers from it.
+    """
+    n = levels[0].size
+    table = np.full((len(levels), n), empty)
+    for i, level in enumerate(levels):
+        table[i, : level.size] = level
     length = hi - lo
     has = length > 0
     j = np.zeros(lo.shape, dtype=np.int64)
     j[has] = np.log2(length[has]).astype(np.int64)
     j -= (np.left_shift(1, j) > length) & has  # guard float rounding at powers of two
     j += (np.left_shift(1, j + 1) <= length) & has
-    for level in np.unique(j[has]):
-        m = has & (j == level)
-        table = levels[level]
-        out[m] = fn(table[lo[m]], table[hi[m] - (1 << int(level))])
-    return out
+    flat = table.ravel()
+    first = flat[j * n + np.where(has, lo, 0)]
+    last = flat[j * n + np.where(has, hi - np.left_shift(1, j), 0)]
+    return np.where(has, fn(first, last), empty)
 
 
 def _centered(a: str, b: str) -> Callable[[SegmentStats], FloatArray]:
