@@ -218,7 +218,7 @@ def test_large_inputs_go_in_slices_with_the_same_intervals(monkeypatch: pytest.M
     sliced = []
     real = bootstrap._in_slices
     monkeypatch.setattr(bootstrap, "_in_slices", lambda *a: sliced.append(a[1]) or real(*a))
-    monkeypatch.setattr(bootstrap, "_WEIGHT_BUDGET", 64 * 100)  # 100 rows a slice
+    monkeypatch.setattr(bootstrap, "_PASS_CELLS", 64 * 100)  # 100 rows a slice
     small = bootstrap_intervals(reqs, obs, pred, gid, keys, blocks, s, periods=periods, workers=1)
     assert sliced == [6]
     for r in reqs:

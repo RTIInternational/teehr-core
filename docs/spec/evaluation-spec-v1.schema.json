@@ -76,6 +76,23 @@
           "title": "Method",
           "type": "string"
         },
+        "metrics": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The stage's metrics (by output name) that get intervals; default: all but count, which can't vary. Each costs as much as the others together divided by their number, so leave out those whose intervals aren't needed.",
+          "title": "Metrics"
+        },
         "min_count": {
           "default": 30,
           "description": "Groups with fewer forecast cases (pairs, for deterministic forecasts) get null intervals.",

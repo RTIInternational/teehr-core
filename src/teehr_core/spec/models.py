@@ -883,6 +883,18 @@ class Bootstrap(_Model):
     min_years: Annotated[int, Field(ge=2)] = Field(
         default=5, description="year_block: groups spanning fewer years get null intervals."
     )
+    metrics: list[str] | None = Field(
+        default=None,
+        min_length=1,
+        description="The stage's metrics (by output name) that get intervals; default: all "
+        "but count, which can't vary. Each costs as much as the others together divided by "
+        "their number, so leave out those whose intervals aren't needed.",
+    )
+
+    @field_validator("metrics")
+    @classmethod
+    def _canonical(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else [canonical_column(c) for c in v]
 
     @model_validator(mode="after")
     def _check(self) -> Bootstrap:
@@ -1192,8 +1204,32 @@ class Stage(_Model):
         return [*self.group_by, *metrics, *intervals, *skills, *reason]
 
     def bootstrapped(self) -> list[MetricSpec]:
-        """Metrics that get bootstrap intervals (all but ``count``, which can't vary)."""
-        return [m for m in self.metrics if m.name != "count"] if self.bootstrap else []
+        """Return the metrics that get bootstrap intervals.
+
+        Those ``bootstrap.metrics`` names, else all but ``count`` (which can't vary).
+        """
+        if self.bootstrap is None:
+            return []
+        if self.bootstrap.metrics is not None:
+            wanted = set(self.bootstrap.metrics)
+            return [m for m in self.metrics if m.output_name() in wanted]
+        return [m for m in self.metrics if m.name != "count"]
+
+    @model_validator(mode="after")
+    def _check_bootstrapped(self) -> Stage:
+        if self.bootstrap is None or self.bootstrap.metrics is None:
+            return self
+        names = [m.output_name() for m in self.metrics]
+        unknown = [n for n in self.bootstrap.metrics if n not in names]
+        if unknown:
+            raise ValueError(
+                f"bootstrap metrics {unknown} aren't this stage's metrics ({', '.join(names)})"
+            )
+        if len(set(self.bootstrap.metrics)) != len(self.bootstrap.metrics):
+            raise ValueError("bootstrap metrics repeat a metric")
+        if "count" in self.bootstrap.metrics:
+            raise ValueError("count can't vary between resamples: it gets no interval")
+        return self
 
 
 class Output(_Model):
