@@ -539,3 +539,45 @@ def test_bootstrap_blocks_of_days_and_months() -> None:
         Bootstrap.model_validate({"block": "P0M"})
     with pytest.raises(ValidationError):
         Bootstrap.model_validate({"block": "1month"})
+
+
+#: Every shorthand and alias the models accept, in one spec.
+SHORTHANDS = {
+    "version": 1,
+    "name": "shorthands",
+    "inputs": {"primary": {"dataset": "o"}, "secondary": {"dataset": "p"}},  # one, not a list
+    "pair": {"on_attribute": "zone"},
+    "aggregate": [{
+        "metrics": [
+            "count",  # a name, not {name: ...}
+            {"name": "kge", "transform": "inv"},  # an alias of reciprocal
+            {"name": "rmse", "transform": {"name": "inv", "offset": {"value": 1, "unit": "m3/s"}}},
+        ],
+        "bootstrap": {"method": "gumboot", "reps": 100},  # an alias of year_block
+    }],
+}  # fmt: skip
+
+
+def test_the_published_schema_accepts_what_load_spec_does() -> None:
+    """The schema describes specs as written (shorthands, aliases), not only as the
+    models hold them: clients that check or type specs by it see the same language."""
+    import jsonschema
+    import yaml
+
+    validator = jsonschema.Draft202012Validator(json_schema())
+    specs = {"shorthands": SHORTHANDS}
+    for path in sorted((ROOT / "tests" / "specs").glob("*.yaml")):
+        specs[path.name] = yaml.safe_load(path.read_text())
+    for name, spec in specs.items():
+        load_spec(spec)
+        problems = [f"{list(e.path)}: {e.message}" for e in validator.iter_errors(spec)]
+        assert problems == [], name
+
+
+def test_schema_aliases_are_the_registrys() -> None:
+    from typing import get_args
+
+    from teehr_core.metrics.registry import TRANSFORM_ALIASES
+    from teehr_core.spec.models import TransformAlias
+
+    assert set(get_args(TransformAlias)) == set(TRANSFORM_ALIASES)

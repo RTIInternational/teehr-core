@@ -34,6 +34,7 @@ Repository = "https://github.com/RTIInternational/teehr-core"
 dev = [
     "duckdb>=1.2",  # merge_sql's tests run the SQL
     "hypothesis>=6.100",
+    "jsonschema>=4.23",  # the published spec schema accepts what load_spec does
     "mypy>=1.13",
     "pytest>=8.3",
     "pyiceberg[sql-sqlite]>=0.12,<0.13",  # warehouse tests: a local SQL catalog

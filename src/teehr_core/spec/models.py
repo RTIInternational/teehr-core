@@ -106,6 +106,10 @@ ColumnName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0
 SUMMARIES = ("mean", "median", "min", "max", "std", "sum", "count")
 
 
+#: Transform names accepted for another (``TRANSFORM_ALIASES``), as the schema shows them.
+TransformAlias = Literal["inv"]
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
@@ -239,7 +243,11 @@ class Inputs(_Model):
         ),
     )
 
-    @field_validator("secondary", mode="before")
+    @field_validator(
+        "secondary",
+        mode="before",
+        json_schema_input_type=list[InputRef | GeneratedInput] | InputRef | GeneratedInput,
+    )
     @classmethod
     def _single_to_list(cls, v: Any) -> Any:
         return [v] if isinstance(v, dict | InputRef | GeneratedInput) else v
@@ -618,7 +626,7 @@ class TransformWithOffset(_Model):
         '({value: 0.01, unit: "m3/s"}), converted to the evaluation unit by scale alone.'
     )
 
-    @field_validator("name", mode="before")
+    @field_validator("name", mode="before", json_schema_input_type=Transform | TransformAlias)
     @classmethod
     def _alias(cls, v: Any) -> Any:
         return TRANSFORM_ALIASES.get(v, v) if isinstance(v, str) else v
@@ -669,7 +677,11 @@ class MetricSpec(_Model):
         "an offset first.",
     )
 
-    @field_validator("transform", mode="before")
+    @field_validator(
+        "transform",
+        mode="before",
+        json_schema_input_type=Transform | TransformAlias | TransformWithOffset | None,
+    )
     @classmethod
     def _transform_alias(cls, v: Any) -> Any:
         return TRANSFORM_ALIASES.get(v, v) if isinstance(v, str) else v
@@ -850,7 +862,13 @@ class Bootstrap(_Model):
         "seasonality.",
     )
 
-    @field_validator("method", mode="before")
+    @field_validator(
+        "method",
+        mode="before",
+        json_schema_input_type=Literal[
+            "iid", "circular_block", "stationary", "year_block", "gumboot"
+        ],
+    )
     @classmethod
     def _method_alias(cls, v: Any) -> Any:
         return "year_block" if v == "gumboot" else v
@@ -1185,7 +1203,7 @@ class Stage(_Model):
             "primary_series_key" in self.group_by and "primary_series_key" not in self.rolled_up()
         )
 
-    @field_validator("metrics", mode="before")
+    @field_validator("metrics", mode="before", json_schema_input_type=list[MetricSpec | str])
     @classmethod
     def _names_to_specs(cls, v: Any) -> Any:
         return [{"name": m} if isinstance(m, str) else m for m in v] if isinstance(v, list) else v

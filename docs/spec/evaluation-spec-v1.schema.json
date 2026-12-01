@@ -71,7 +71,8 @@
             "iid",
             "circular_block",
             "stationary",
-            "year_block"
+            "year_block",
+            "gumboot"
           ],
           "title": "Method",
           "type": "string"
@@ -618,20 +619,29 @@
           "description": "The dataset scored against: usually observations."
         },
         "secondary": {
-          "description": "Datasets scored against the primary one (simulations or forecasts). Each becomes a value of the 'secondary_dataset' column in pairs.",
-          "items": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/InputRef"
+          "anyOf": [
+            {
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/InputRef"
+                  },
+                  {
+                    "$ref": "#/$defs/GeneratedInput"
+                  }
+                ]
               },
-              {
-                "$ref": "#/$defs/GeneratedInput"
-              }
-            ]
-          },
-          "minItems": 1,
-          "title": "Secondary",
-          "type": "array"
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/InputRef"
+            },
+            {
+              "$ref": "#/$defs/GeneratedInput"
+            }
+          ],
+          "description": "Datasets scored against the primary one (simulations or forecasts). Each becomes a value of the 'secondary_dataset' column in pairs.",
+          "title": "Secondary"
         }
       },
       "required": [
@@ -959,6 +969,10 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Transform"
+            },
+            {
+              "const": "inv",
+              "type": "string"
             },
             {
               "$ref": "#/$defs/TransformWithOffset"
@@ -1416,9 +1430,15 @@
         },
         "metrics": {
           "items": {
-            "$ref": "#/$defs/MetricSpec"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MetricSpec"
+              },
+              {
+                "type": "string"
+              }
+            ]
           },
-          "minItems": 1,
           "title": "Metrics",
           "type": "array"
         },
@@ -1491,7 +1511,15 @@
       "description": "A transform of the values shifted first: ``name(x + offset)``.\n\nE.g. ``log`` of flows with zero days, which a plain ``log`` leaves out.",
       "properties": {
         "name": {
-          "$ref": "#/$defs/Transform"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Transform"
+            },
+            {
+              "const": "inv",
+              "type": "string"
+            }
+          ]
         },
         "offset": {
           "$ref": "#/$defs/Quantity",
