@@ -61,7 +61,10 @@ UNIT_KINDS: dict[UnitKind, str] = {
     UnitKind.DIFFERENCE: "the evaluation unit (a difference)",
     UnitKind.DIFFERENCE2: "the evaluation unit, squared",
     UnitKind.INVARIANT: "none (dimensionless)",
-    UnitKind.RATIO: "none (a ratio; not with an offset unit such as °C)",
+    UnitKind.RATIO: (
+        "none (a ratio of values; days for the timing signatures); can't be converted "
+        "between units with different zero points, such as °F and °C"
+    ),
     UnitKind.TIME: "a time or duration",
 }
 

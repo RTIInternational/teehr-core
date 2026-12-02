@@ -59,8 +59,8 @@ def _compute(name: str, obs: Any, pred: Any, threshold: float, times: Any) -> fl
 def test_converting_a_result_matches_computing_in_the_unit(conv: Conversion) -> None:
     """A converted result equals the metric computed on converted data."""
     rng = np.random.default_rng(3)
-    n = 1500
-    obs = 50 + 30 * np.sin(np.arange(n) / 40) + rng.gamma(2, 5, n)
+    n = 24 * 731  # hourly, two years: a whole water year for the timing signatures
+    obs = 50 + 30 * np.sin(np.arange(n) / 400) + rng.gamma(2, 5, n)
     pred = obs * 1.08 + rng.normal(0, 6, n) + 2
     times = np.arange(n) * 3600.0 + 1.7e9
     checked = 0

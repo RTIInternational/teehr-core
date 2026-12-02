@@ -61,8 +61,22 @@ In the tables:
 | `difference` | the evaluation unit (a difference) |
 | `difference2` | the evaluation unit, squared |
 | `invariant` | none (dimensionless) |
-| `ratio` | none (a ratio; not with an offset unit such as °C) |
+| `ratio` | none (a ratio of values; days for the timing signatures); can't be converted between units with different zero points, such as °F and °C |
 | `time` | a time or duration |
+
+## Converting results
+
+Results can be converted to another unit after they're computed (`convert_results`), by
+each metric's unit kind: a `value` as `a * x + b`, a `difference` by `a`, a `difference2` by
+`a**2`; `invariant` and `time` results don't change. Between units that only scale (flow,
+stage, depth, power) results convert exactly, except metrics over `values` columns of no
+known unit.
+
+Between units with different zero points (`[degF]`, `Cel`, `K`), `ratio` results can't be
+converted: they divide by levels of the variable, so the offset changes them. Neither can
+transformed metrics, nor a `sum` summary of levels. Evaluate in the target unit instead, by
+setting `output.unit` in the spec. [Metric units](design/metric-units.md) has the details,
+including transforms, options that change a metric's kind, and derived columns.
 
 ## Count
 
@@ -138,12 +152,12 @@ In the tables:
 | Metric | Aliases | Definition | Parameters | Unit | Merges |
 | --- | --- | --- | --- | --- | --- |
 | `average` | `mean_value` | Mean. Of obs or pred (side, default obs); column <name>_<side>. | `side` | `value` | yes |
-| `center_of_timing` |  | Center of timing: the flow-weighted mean day of the year (day 1 = the first day of year_start_month, default 10), from daily means, averaged over the years; a year with fewer than 1 - missing_day_threshold (default 0.1) of its days, and days without flow, are left out. Needs the pairs. Of obs or pred (side, default obs); column <name>_<side>. Reads `value_time`. | `missing_day_threshold`, `side`, `year_start_month` | `invariant` | **no** |
+| `center_of_timing` |  | Center of timing: the flow-weighted mean day of the year (day 1 = the first day of year_start_month, default 10), from daily means, averaged over the years; a year with fewer than 1 - missing_day_threshold (default 0.1) of its days, and days without flow, are left out. Needs the pairs. Of obs or pred (side, default obs); column <name>_<side>. Reads `value_time`. | `missing_day_threshold`, `side`, `year_start_month` | `ratio` | **no** |
 | `flow_duration_curve_slope` | `fdc_slope` | Flow duration curve slope: (ln Q(e1) - ln Q(e2)) / (e2 - e1), Q(e) = value exceeded a fraction e of the time, exceedance [e1, e2] default [0.33, 0.66]; null if either value <= 0. With log false, the linear slope (Q(e1) - Q(e2)) / (e2 - e1). Quantiles come from quantile sketches (within 0.1%), so the metric merges from state. Of obs or pred (side, default obs); column <name>_<side>. | `exceedance`, `log`, `side` | `ratio` | yes |
 | `max_value_time` |  | Time of the maximum (earliest if repeated). Of obs or pred (side, default obs); column <name>_<side>. Reads `value_time`. | `side` | `time` | yes |
 | `maximum` | `max_value` | Maximum. Of obs or pred (side, default obs); column <name>_<side>. | `side` | `value` | yes |
 | `minimum` | `min_value` | Minimum. Of obs or pred (side, default obs); column <name>_<side>. | `side` | `value` | yes |
-| `standard_deviation_of_timing` |  | Standard deviation of timing: the flow-weighted spread of the days around the center of timing, sqrt(sum q (d - CT)^2 / (sum q (n - 1) / n)) over the n days with flow, per year, averaged over the years (as center_of_timing). Of obs or pred (side, default obs); column <name>_<side>. Reads `value_time`. | `missing_day_threshold`, `side`, `year_start_month` | `invariant` | **no** |
+| `standard_deviation_of_timing` |  | Standard deviation of timing: the flow-weighted spread of the days around the center of timing, sqrt(sum q (d - CT)^2 / (sum q (n - 1) / n)) over the n days with flow, per year, averaged over the years (as center_of_timing). Of obs or pred (side, default obs); column <name>_<side>. Reads `value_time`. | `missing_day_threshold`, `side`, `year_start_month` | `ratio` | **no** |
 | `sum` | `sum_value` | Sum. Of obs or pred (side, default obs); column <name>_<side>. | `side` | `sum` | yes |
 | `variance` |  | Population variance. Of obs or pred (side, default obs); column <name>_<side>. | `side` | `difference2` | yes |
 

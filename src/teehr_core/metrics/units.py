@@ -117,8 +117,9 @@ KINDS: dict[str, UnitKind] = {
     "variance": _D2,
     "max_value_time": _T,
     "flow_duration_curve_slope": _R,  # linear (log: false): a difference (see metric_kind)
-    "center_of_timing": _I,  # days of the year
-    "standard_deviation_of_timing": _I,
+    # Days, weighted by flow: a scale cancels, an offset changes the weights.
+    "center_of_timing": _R,
+    "standard_deviation_of_timing": _R,
     "mean_crps_ensemble": _D,
     "mean_brier_score": _I,
     "mean_pinball_loss": _D,
