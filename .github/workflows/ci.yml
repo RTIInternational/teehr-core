@@ -53,3 +53,5 @@ jobs:
         run: uv sync --locked --all-extras
       - name: Run the cases
         run: uv run python -m teehr_core.conformance teehr-shared-eval-spec/conformance/cases
+      - name: The schema is the shared spec's
+        run: uv run python scripts/check_shared_schema.py teehr-shared-eval-spec/spec/evaluation-spec-v1.schema.json
