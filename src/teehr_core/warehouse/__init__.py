@@ -26,6 +26,7 @@ from teehr_core.warehouse.ingest import (
     staged_months,
     write_timeseries,
 )
+from teehr_core.warehouse.inventory import RefreshResult, refresh_inventory
 from teehr_core.warehouse.layout import (
     COLUMN_TYPES,
     LAYOUT_DEFAULTS,
@@ -53,6 +54,7 @@ __all__ = [
     "Changes",
     "DataMismatch",
     "Layout",
+    "RefreshResult",
     "TableState",
     "Written",
     "changes",
@@ -69,6 +71,7 @@ __all__ = [
     "location_keys",
     "merge",
     "partition_spec",
+    "refresh_inventory",
     "sort_order",
     "stage_by_month",
     "staged_months",

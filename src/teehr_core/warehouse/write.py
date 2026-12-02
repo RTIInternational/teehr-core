@@ -27,6 +27,14 @@ from teehr_core.warehouse.layout import LAYOUT_DEFAULTS
 #: The snapshot summary property naming who wrote a commit (a user, a flow, a build).
 PRODUCER = "teehr.producer"
 
+#: Snapshot summary properties of a commit derived from another table: which, and its snapshot.
+SOURCE = "teehr.source"
+SOURCE_SNAPSHOT = "teehr.source-snapshot"
+
+#: Seconds a loaded table (and the storage credentials vended with it) is used before a long
+#: build given ``reload`` loads it again.
+RELOAD_EVERY = 15 * 60
+
 
 def _snapshot_id(table: Table) -> int | None:
     snapshot = table.current_snapshot()
