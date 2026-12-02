@@ -48,6 +48,22 @@ In the tables:
 - **Parameters**: **bold** ones are required.
 """
 
+CONVERTING = """\
+## Converting results
+
+Results can be converted to another unit after they're computed (`convert_results`), by
+each metric's unit kind: a `value` as `a * x + b`, a `difference` by `a`, a `difference2` by
+`a**2`; `invariant` and `time` results don't change. Between units that only scale (flow,
+stage, depth, power) results convert exactly, except metrics over `values` columns of no
+known unit.
+
+Between units with different zero points (`[degF]`, `Cel`, `K`), `ratio` results can't be
+converted: they divide by levels of the variable, so the offset changes them. Neither can
+transformed metrics, nor a `sum` summary of levels. Evaluate in the target unit instead, by
+setting `output.unit` in the spec. [Metric units](design/metric-units.md) has the details,
+including transforms, options that change a metric's kind, and derived columns.
+"""
+
 
 def _code(names: list[str]) -> str:
     return ", ".join(f"`{n}`" for n in names)
@@ -73,6 +89,7 @@ def render() -> str:
     for kind in UnitKind:
         lines.append(f"| `{kind.value}` | {UNIT_KINDS[kind]} |")
     lines.append("")
+    lines.append(CONVERTING)
     for family, heading in FAMILIES.items():
         rows = [m for m in metrics if m["family"] == family]
         if not rows:
