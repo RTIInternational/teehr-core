@@ -6,6 +6,10 @@ wrote it (:data:`PRODUCER`) and anything else worth keeping with it (a flow run,
 lineage). Catalog errors (a refused commit, a conflict) are PyIceberg's own.
 """
 
+import contextlib
+import warnings
+from collections.abc import Iterator
+
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
@@ -26,6 +30,26 @@ from teehr_core.warehouse.layout import LAYOUT_DEFAULTS
 
 #: The snapshot summary property naming who wrote a commit (a user, a flow, a build).
 PRODUCER = "teehr.producer"
+
+#: Snapshot summary properties of a commit derived from another table: which, and its snapshot.
+SOURCE = "teehr.source"
+SOURCE_SNAPSHOT = "teehr.source-snapshot"
+
+#: Seconds a loaded table (and the storage credentials vended with it) is used before a long
+#: build given ``reload`` loads it again.
+RELOAD_EVERY = 15 * 60
+
+
+@contextlib.contextmanager
+def replacing() -> Iterator[None]:
+    """Replace rows without PyIceberg's warning when there were none to replace.
+
+    A delete or overwrite whose filter matches nothing (a first write of a month or key range,
+    a first build) is expected here, not a mistake, so its warning is only noise in a flow's log.
+    """
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "Delete operation did not match any records")
+        yield
 
 
 def _snapshot_id(table: Table) -> int | None:
@@ -88,7 +112,8 @@ def upsert(table: Table, data: pa.Table, properties: dict[str, str] | None = Non
         stored = stored.select(data.column_names).cast(data.schema)
         kept = stored.join(data.select(key), keys=key, join_type="left anti")
         rows = pa.concat_tables([data, kept.select(data.column_names).cast(data.schema)])
-    table.overwrite(rows, overwrite_filter=where, snapshot_properties=properties or {})
+    with replacing():
+        table.overwrite(rows, overwrite_filter=where, snapshot_properties=properties or {})
     return _snapshot_id(table)
 
 
@@ -184,7 +209,7 @@ def commit_files(
 
     Replaces the rows ``overwrite_filter`` keeps (all, when None). Returns the new snapshot's id.
     """
-    with table.transaction() as tx:
+    with replacing(), table.transaction() as tx:
         tx.delete(overwrite_filter or AlwaysTrue(), snapshot_properties=properties or {})
         if paths:
             tx.add_files(paths, snapshot_properties=properties or {})

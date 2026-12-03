@@ -21,6 +21,7 @@ __all__ = [
     "CROSSWALK",
     "CROSSWALK_COLUMNS",
     "DERIVED",
+    "INVENTORY",
     "LAYER",
     "LAYER_COLUMNS",
     "NAIVE_SCALE",
@@ -34,6 +35,7 @@ __all__ = [
     "arrow_schema",
     "crosswalk_columns",
     "derived_columns",
+    "inventory_columns",
     "layer_columns",
     "series_columns",
     "timeseries_columns",
@@ -50,7 +52,10 @@ CLIMATOLOGY = "climatology"  # mean per series, day of year and hour
 PERCENTILES = "percentiles"  # values at fixed percentiles of each series' record
 NAIVE_SCALE = "naive_scale"  # mean |y(t) - y(t - lag)| per series and lag (MASE's scale)
 DERIVED = (CLIMATOLOGY, PERCENTILES, NAIVE_SCALE)
-TYPED = (TIMESERIES, SERIES, LAYER, CROSSWALK, *DERIVED)
+# What a timeseries holds, per series and month (ADR-0023 in teehr-cloud-core): created with
+# each timeseries, refreshed from its changes by teehr_core.warehouse.inventory.
+INVENTORY = "inventory"
+TYPED = (TIMESERIES, SERIES, LAYER, CROSSWALK, *DERIVED, INVENTORY)
 
 BBOX = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
 LAYER_COLUMNS = frozenset({"location_key", "name", "geometry", *BBOX})
@@ -202,3 +207,23 @@ def derived_columns(kind: str) -> tuple[list[Column], list[str]]:
         ]
         return columns, ["series_key", "lag_seconds"]
     raise ValueError(f"not a derived kind: {kind!r} (one of {', '.join(DERIVED)})")
+
+
+def inventory_columns() -> tuple[list[Column], list[str]]:
+    """Return a series inventory's columns and key (none: a refresh replaces it whole).
+
+    A row per series and month, and one per series overall (``month`` null). The month is
+    of the timeseries' partition column: ``reference_time`` for forecasts, else
+    ``value_time``.
+    """
+    columns = [
+        _col("series_key", "string", True, "The timeseries' series"),
+        _col("month", "date", False, "The month's first day (UTC); null: the series overall"),
+        _col("rows", "int64", True, "Rows in the month (overall: in all)"),
+        _col("first_value_time", "timestamptz", True, "The earliest value_time"),
+        _col("last_value_time", "timestamptz", True, "The latest value_time"),
+        _col("first_reference_time", "timestamptz", False, "The earliest reference_time"),
+        _col("last_reference_time", "timestamptz", False, "The latest reference_time"),
+        _col("members", "int32", False, "Distinct members (overall: the most in a month)"),
+    ]
+    return columns, []

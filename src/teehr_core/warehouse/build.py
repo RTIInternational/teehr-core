@@ -31,19 +31,21 @@ from pyiceberg.expressions import And, BooleanExpression, GreaterThanOrEqual, In
 from pyiceberg.table import Table
 
 from teehr_core import derived
-from teehr_core.warehouse.write import PRODUCER, commit_files, write_file
+from teehr_core.warehouse.write import (
+    PRODUCER,
+    RELOAD_EVERY,
+    SOURCE,
+    SOURCE_SNAPSHOT,
+    commit_files,
+    write_file,
+)
 
 log = logging.getLogger(__name__)
 
 __all__ = ["BuildResult", "build_derived"]
 
-#: Seconds a loaded table (and the storage credentials vended with it) is used before a build
-#: with ``reload`` loads it again.
-RELOAD_EVERY = 15 * 60
-
-#: Snapshot summary properties a build records (with :data:`PRODUCER`).
-SOURCE = "teehr.source"
-SOURCE_SNAPSHOT = "teehr.source-snapshot"
+#: Snapshot summary properties a build records (with :data:`PRODUCER`, :data:`SOURCE` and
+#: :data:`SOURCE_SNAPSHOT`).
 PERIOD = "teehr.period"
 PARAMETERS = "teehr.parameters"
 
