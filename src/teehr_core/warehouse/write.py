@@ -8,6 +8,7 @@ lineage). Catalog errors (a refused commit, a conflict) are PyIceberg's own.
 
 import contextlib
 import warnings
+from collections.abc import Iterator
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -40,7 +41,7 @@ RELOAD_EVERY = 15 * 60
 
 
 @contextlib.contextmanager
-def replacing():
+def replacing() -> Iterator[None]:
     """Replace rows without PyIceberg's warning when there were none to replace.
 
     A delete or overwrite whose filter matches nothing (a first write of a month or key range,
