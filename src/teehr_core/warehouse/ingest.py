@@ -35,7 +35,7 @@ from pyiceberg.table import Table
 from teehr_core.model.units import UnitRegistry, conversion_between
 from teehr_core.warehouse.conform import DataMismatch, conform, duplicate_keys
 from teehr_core.warehouse.layout import COLUMN_TYPES
-from teehr_core.warehouse.write import PRODUCER, insert_missing, key_columns, upsert
+from teehr_core.warehouse.write import PRODUCER, insert_missing, key_columns, replacing, upsert
 
 if TYPE_CHECKING:
     from pyiceberg.catalog import Catalog
@@ -309,7 +309,8 @@ def write_timeseries(
             )
         if replace_months:
             where = _month_filter(typed)
-            table.overwrite(typed, overwrite_filter=where, snapshot_properties=commit)
+            with replacing():
+                table.overwrite(typed, overwrite_filter=where, snapshot_properties=commit)
             written.snapshot_id = _current_snapshot(table)
         else:
             written.snapshot_id = upsert(table, typed, commit)

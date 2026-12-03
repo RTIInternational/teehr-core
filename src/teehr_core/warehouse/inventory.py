@@ -40,6 +40,7 @@ from teehr_core.warehouse.write import (
     RELOAD_EVERY,
     SOURCE,
     SOURCE_SNAPSHOT,
+    replacing,
     write_file,
 )
 
@@ -280,7 +281,7 @@ def refresh_inventory(
         else None
     )
     try:
-        with target.transaction() as tx:
+        with replacing(), target.transaction() as tx:
             tx.delete(AlwaysTrue(), snapshot_properties=properties)
             if path is not None:
                 tx.add_files([path], snapshot_properties=properties)

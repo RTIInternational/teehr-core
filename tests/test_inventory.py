@@ -97,6 +97,14 @@ def test_the_first_refresh_reads_every_month(catalog):
     assert summary[wh.PRODUCER] == "flow-run" and summary["teehr.source"] == "p.flow"
 
 
+def test_first_writes_warn_of_nothing(catalog, recwarn):
+    # Nothing there to replace yet: the month's first write, the inventory's first build.
+    write(catalog, "flow", obs(("a", t(1, 5))), replace_months=True)
+    write(catalog, "flow", obs(("a", t(2, 5))))
+    refresh(catalog)
+    assert not [w for w in recwarn if "did not match" in str(w.message)]
+
+
 def test_nothing_changed_nothing_done(catalog):
     write(catalog, "flow", obs(("a", t(1, 5))))
     refresh(catalog)
