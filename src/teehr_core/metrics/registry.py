@@ -968,11 +968,12 @@ for _name in (
     METRICS[_name] = replace(METRICS[_name], skill=True)
 
 
-#: Each metric's definition as LaTeX math (KaTeX- and MathJax-safe, no ``|``: it breaks
-#: Markdown tables), for docs. Notation (docs/metrics.md has it): pairs i = 1..n of
-#: observed o_i and predicted p_i; bars are means, sigma population standard deviations,
-#: r the Pearson correlation; theta an event threshold; years k = 1..Y with days d and
-#: daily means q_{k,d}; ensemble cases c = 1..N with
+#: Each metric's definition as LaTeX math, for docs. Markdown-safe: no ``|`` (it breaks
+#: tables), and no backslash before punctuation (``\#``, ``\{``, ``\,``): GitHub applies
+#: Markdown's escapes before the math, so they'd arrive bare. Notation (docs/metrics.md
+#: has it): pairs i = 1..n of observed o_i and predicted p_i; bars are means, sigma
+#: population standard deviations, r the Pearson correlation; theta an event threshold;
+#: years k = 1..Y with days d and daily means q_{k,d}; ensemble cases c = 1..N with
 #: observation y_c and members x_{c,1..m}. Written from the finalizers above, not the
 #: prose: keep them in step.
 _SUM = r"\sum_{i=1}^{n}"
@@ -997,7 +998,7 @@ FORMULAS: dict[str, str] = {
     "relative_maximum": r"\frac{\max_i p_i}{\max_i o_i}",
     "relative_standard_deviation": r"\frac{\sigma_p}{\sigma_o}",
     "mean_absolute_percentage_error": (
-        rf"\frac{{100}}{{n_{{o \neq 0}}}} \sum_{{i:\, o_i \neq 0}} "
+        rf"\frac{{100}}{{n_{{o \neq 0}}}} \sum_{{i:\ o_i \neq 0}} "
         rf"\frac{{{_ABS_ERR}}}{{\lvert o_i \rvert}}"
     ),
     "symmetric_mean_absolute_percentage_error": (
@@ -1011,7 +1012,7 @@ FORMULAS: dict[str, str] = {
         r"\frac{\mathrm{RMSE}}{N_o}, \quad N_o \text{ as for nmae}"
     ),
     "mean_absolute_scaled_error": (
-        rf"\frac{{1}}{{n_s}} \sum_{{i:\, s_i > 0}} \frac{{{_ABS_ERR}}}{{s_i}}, "
+        rf"\frac{{1}}{{n_s}} \sum_{{i:\ s_i > 0}} \frac{{{_ABS_ERR}}}{{s_i}}, "
         r"\quad s_i = \text{the pair's naive scale}"
     ),
     # -- correlation and variability
@@ -1043,10 +1044,10 @@ FORMULAS: dict[str, str] = {
         r"\quad \beta = \frac{\bar{p} - \bar{o}}{\sigma_o}"
     ),
     # -- contingency (an event: a value >= theta)
-    "hits": r"H = \#\{i : o_i \geq \theta,\ p_i \geq \theta\}",
-    "misses": r"M = \#\{i : o_i \geq \theta,\ p_i < \theta\}",
-    "false_alarms": r"F = \#\{i : o_i < \theta,\ p_i \geq \theta\}",
-    "correct_negatives": r"C = \#\{i : o_i < \theta,\ p_i < \theta\}",
+    "hits": rf"H = {_SUM} \mathbf{{1}}[o_i \geq \theta \land p_i \geq \theta]",
+    "misses": rf"M = {_SUM} \mathbf{{1}}[o_i \geq \theta \land p_i < \theta]",
+    "false_alarms": rf"F = {_SUM} \mathbf{{1}}[o_i < \theta \land p_i \geq \theta]",
+    "correct_negatives": rf"C = {_SUM} \mathbf{{1}}[o_i < \theta \land p_i < \theta]",
     "probability_of_detection": r"\frac{H}{H + M}",
     "probability_of_false_detection": r"\frac{F}{F + C}",
     "false_alarm_ratio": r"\frac{F}{H + F}",
@@ -1069,7 +1070,7 @@ FORMULAS: dict[str, str] = {
     "max_value_time": r"t\big(\arg\max_i x_i\big)",
     "center_of_timing": (
         r"\frac{1}{Y} \sum_{k=1}^{Y} \mathrm{CT}_k, "
-        r"\quad \mathrm{CT}_k = \frac{\sum_d d\, q_{k,d}}{\sum_d q_{k,d}}"
+        r"\quad \mathrm{CT}_k = \frac{\sum_d d \cdot q_{k,d}}{\sum_d q_{k,d}}"
     ),
     "standard_deviation_of_timing": (
         r"\frac{1}{Y} \sum_{k=1}^{Y} \sqrt{\frac{\sum_d q_{k,d} (d - \mathrm{CT}_k)^2}"
@@ -1082,7 +1083,8 @@ FORMULAS: dict[str, str] = {
         r"- \frac{1}{2 m^2} \sum_{j,k} \lvert x_{cj} - x_{ck} \rvert \right]"
     ),
     "mean_brier_score": (
-        rf"{_CASES} (f_c - e_c)^2, \quad f_c = \tfrac{{1}}{{m}} \#\{{j : x_{{cj}} \geq \theta\}}, "
+        rf"{_CASES} (f_c - e_c)^2, "
+        r"\quad f_c = \frac{1}{m} \sum_{j=1}^{m} \mathbf{1}[x_{cj} \geq \theta], "
         r"\quad e_c = \mathbf{1}[y_c \geq \theta]"
     ),
     "mean_pinball_loss": (rf"{_MEAN} \max\big(q_i (o_i - p_i),\ (q_i - 1)(o_i - p_i)\big)"),

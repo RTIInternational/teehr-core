@@ -194,7 +194,7 @@ Aliases: `rmse` · Unit: `difference` · Merges: yes
 ### `mean_absolute_percentage_error`
 
 $$
-\frac{100}{n_{o \neq 0}} \sum_{i:\, o_i \neq 0} \frac{\lvert p_i - o_i \rvert}{\lvert o_i \rvert}
+\frac{100}{n_{o \neq 0}} \sum_{i:\ o_i \neq 0} \frac{\lvert p_i - o_i \rvert}{\lvert o_i \rvert}
 $$
 
 Mean absolute percentage error: 100 * mean(|pred - obs| / |obs|) over pairs with obs != 0; null if there are none.
@@ -214,7 +214,7 @@ Unit: `ratio` · Merges: yes
 ### `mean_absolute_scaled_error`
 
 $$
-\frac{1}{n_s} \sum_{i:\, s_i > 0} \frac{\lvert p_i - o_i \rvert}{s_i}, \quad s_i = \text{the pair's naive scale}
+\frac{1}{n_s} \sum_{i:\ s_i > 0} \frac{\lvert p_i - o_i \rvert}{s_i}, \quad s_i = \text{the pair's naive scale}
 $$
 
 Mean absolute scaled error: mean of |pred - obs| / scale, scale being each pair's in-sample naive error (a naive_scale field: its series' mean |y(t) - y(t - lag)| over a training period); < 1 beats that naive forecast's typical error. Pairs without a positive scale are left out.
@@ -450,7 +450,7 @@ Aliases: `spearman_r` · Unit: `invariant` · Merges: **no**
 ### `correct_negatives`
 
 $$
-C = \#\{i : o_i < \theta,\ p_i < \theta\}
+C = \sum_{i=1}^{n} \mathbf{1}[o_i < \theta \land p_i < \theta]
 $$
 
 Pairs where neither is an event. An event is a value >= threshold.
@@ -480,7 +480,7 @@ Aliases: `far` · Parameters: **`threshold`** (required) · Unit: `invariant` ·
 ### `false_alarms`
 
 $$
-F = \#\{i : o_i < \theta,\ p_i \geq \theta\}
+F = \sum_{i=1}^{n} \mathbf{1}[o_i < \theta \land p_i \geq \theta]
 $$
 
 Pairs where pred is an event and obs isn't. An event is a value >= threshold.
@@ -500,7 +500,7 @@ Aliases: `frequency_bias` · Parameters: **`threshold`** (required) · Unit: `in
 ### `hits`
 
 $$
-H = \#\{i : o_i \geq \theta,\ p_i \geq \theta\}
+H = \sum_{i=1}^{n} \mathbf{1}[o_i \geq \theta \land p_i \geq \theta]
 $$
 
 Pairs where obs and pred are events. An event is a value >= threshold.
@@ -510,7 +510,7 @@ Parameters: **`threshold`** (required) · Unit: `invariant` · Merges: yes
 ### `misses`
 
 $$
-M = \#\{i : o_i \geq \theta,\ p_i < \theta\}
+M = \sum_{i=1}^{n} \mathbf{1}[o_i \geq \theta \land p_i < \theta]
 $$
 
 Pairs where obs is an event and pred isn't. An event is a value >= threshold.
@@ -584,7 +584,7 @@ Aliases: `mean_value` · Parameters: `side` · Unit: `value` · Merges: yes
 ### `center_of_timing`
 
 $$
-\frac{1}{Y} \sum_{k=1}^{Y} \mathrm{CT}_k, \quad \mathrm{CT}_k = \frac{\sum_d d\, q_{k,d}}{\sum_d q_{k,d}}
+\frac{1}{Y} \sum_{k=1}^{Y} \mathrm{CT}_k, \quad \mathrm{CT}_k = \frac{\sum_d d \cdot q_{k,d}}{\sum_d q_{k,d}}
 $$
 
 Center of timing: the flow-weighted mean day of the year (day 1 = the first day of year_start_month, default 10), from daily means, averaged over the years; a year with fewer than 1 - missing_day_threshold (default 0.1) of its days, and days without flow, are left out. Needs the pairs. Of obs or pred (side, default obs); column <name>_<side>. Reads `value_time`.
@@ -738,7 +738,7 @@ Parameters: `interval` · Unit: `invariant` · Merges: yes
 ### `mean_brier_score`
 
 $$
-\frac{1}{N}\sum_{c=1}^{N} (f_c - e_c)^2, \quad f_c = \tfrac{1}{m} \#\{j : x_{cj} \geq \theta\}, \quad e_c = \mathbf{1}[y_c \geq \theta]
+\frac{1}{N}\sum_{c=1}^{N} (f_c - e_c)^2, \quad f_c = \frac{1}{m} \sum_{j=1}^{m} \mathbf{1}[x_{cj} \geq \theta], \quad e_c = \mathbf{1}[y_c \geq \theta]
 $$
 
 Brier score of the event value >= threshold: mean over cases of (p - o)^2, p = fraction of members predicting the event, o = 1 if observed.
