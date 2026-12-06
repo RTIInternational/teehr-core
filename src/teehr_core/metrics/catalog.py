@@ -106,6 +106,7 @@ def catalog() -> list[dict[str, Any]]:
             "aliases": sorted(a for a, c in ALIASES.items() if c == name),
             "family": m.family,
             "description": m.description,
+            "formula": m.formula,
             "parameters": sorted(m.params),
             "required": sorted(m.required),
             "reads": sorted(n for n in m.needs if not n.startswith("_")),

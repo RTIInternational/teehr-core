@@ -46,6 +46,7 @@ In the tables:
   only the months whose data changed, and in shards; one that doesn't merge makes every run
   recompute all pairs at once.
 - **Parameters**: **bold** ones are required.
+
 """
 
 CONVERTING = """\
@@ -65,6 +66,68 @@ including transforms, options that change a metric's kind, and derived columns.
 """
 
 
+#: The symbols the formulas use: (symbol, meaning), as LaTeX in Markdown.
+NOTATION = [
+    (
+        r"$o_i$, $p_i$",
+        r"The observed (primary) and predicted (secondary) value of pair $i$, "
+        r"of $n$ pairs in the group",
+    ),
+    (
+        r"$\bar{o}$, $\bar{p}$",
+        r"Their means",
+    ),
+    (
+        r"$\sigma_o$, $\sigma_p$",
+        r"Their population standard deviations",
+    ),
+    (
+        r"$r$",
+        r"The Pearson correlation of $o$ and $p$",
+    ),
+    (
+        r"$x_i$",
+        r"A signature's side: $o_i$ or $p_i$ (`side`)",
+    ),
+    (
+        r"$\theta$",
+        r"An event threshold (`threshold`): a value $\geq \theta$ is an event",
+    ),
+    (
+        r"$t(i)$",
+        r"Pair $i$'s `value_time`",
+    ),
+    (
+        r"$k$, $d$",
+        r"A year (of $Y$, from `year_start_month`) and a day in it (from 1); "
+        r"$q_{k,d}$ that day's mean value, $n_k$ the days with flow",
+    ),
+    (
+        r"$c$",
+        r"A forecast case (one observation, $y_c$, and its $m$ members "
+        r"$x_{c1}, \dots, x_{cm}$), of $N$",
+    ),
+    (
+        r"$l_c$, $u_c$",
+        r"The lower and upper ends of a case's central interval (`interval`)",
+    ),
+    (
+        r"$R_c$",
+        r"The rank of $y_c$ among the case's members ($0$: below all, $m$: above all)",
+    ),
+    (
+        r"$\mathbf{1}[\cdot]$",
+        r"1 if true, else 0",
+    ),
+]
+
+
+def _notation() -> list[str]:
+    lines = ["## Notation\n", "The formulas use:\n", "| Symbol | Meaning |", "| --- | --- |"]
+    lines += [f"| {symbol} | {meaning} |" for symbol, meaning in NOTATION]
+    return [*lines, ""]
+
+
 def _code(names: list[str]) -> str:
     return ", ".join(f"`{n}`" for n in names)
 
@@ -75,7 +138,7 @@ def _cell(text: str) -> str:
 
 def render() -> str:
     metrics = catalog()
-    lines = [INTRO]
+    lines = [INTRO, *_notation()]
     lines.append(f"{len(metrics)} metrics; {sum(m['merges'] for m in metrics)} merge.\n")
     lines.append("## Parameters\n")
     lines.append("| Parameter | What it is | Default |")
@@ -95,19 +158,39 @@ def render() -> str:
         if not rows:
             continue
         lines.append(f"## {heading}\n")
-        lines.append("| Metric | Aliases | Definition | Parameters | Unit | Merges |")
-        lines.append("| --- | --- | --- | --- | --- | --- |")
+        # An overview of the family, each name linking to its section below.
+        lines.append("| Metric | Aliases | Unit | Merges |")
+        lines.append("| --- | --- | --- | --- |")
         for m in rows:
-            params = ", ".join(
-                f"**`{p}`**" if p in m["required"] else f"`{p}`" for p in m["parameters"]
-            )
-            reads = f" Reads `{'`, `'.join(m['reads'])}`." if m["reads"] else ""
             lines.append(
-                f"| `{m['name']}` | {_code(m['aliases'])} | {_cell(m['description'])}{reads} "
-                f"| {params} | `{m['unit']}` | {'yes' if m['merges'] else '**no**'} |"
+                f"| [`{m['name']}`](#{m['name']}) | {_code(m['aliases'])} | `{m['unit']}` "
+                f"| {'yes' if m['merges'] else '**no**'} |"
             )
         lines.append("")
+        for m in rows:
+            lines.extend(_section(m))
     return "\n".join(lines)
+
+
+def _section(m: dict) -> list[str]:
+    """A metric's section: its formula, definition, and the facts a spec needs."""
+    out = [f"### `{m['name']}`\n"]
+    if m["formula"]:
+        out += ["$$", m["formula"], "$$\n"]
+    reads = f" Reads `{'`, `'.join(m['reads'])}`." if m["reads"] else ""
+    out.append(" ".join(m["description"].split()) + reads + "\n")
+    facts = []
+    if m["aliases"]:
+        facts.append(f"Aliases: {_code(m['aliases'])}")
+    if m["parameters"]:
+        params = ", ".join(
+            f"**`{p}`** (required)" if p in m["required"] else f"`{p}`" for p in m["parameters"]
+        )
+        facts.append(f"Parameters: {params}")
+    facts.append(f"Unit: `{m['unit']}`")
+    facts.append(f"Merges: {'yes' if m['merges'] else '**no**'}")
+    out.append(" · ".join(facts) + "\n")
+    return out
 
 
 if __name__ == "__main__":

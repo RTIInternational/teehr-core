@@ -173,6 +173,8 @@ class Metric:
     needs: frozenset[str] = frozenset()
     transforms: bool = True
     skill: bool = False
+    #: Its definition as LaTeX math (see FORMULAS), for docs; None if it has none.
+    formula: str | None = None
 
     @property
     def needs_time(self) -> bool:
@@ -964,6 +966,151 @@ for _name in (
     "normalized_root_mean_square_error",
 ):
     METRICS[_name] = replace(METRICS[_name], skill=True)
+
+
+#: Each metric's definition as LaTeX math, for docs. Markdown-safe: no ``|`` (it breaks
+#: tables), and no backslash before punctuation (``\#``, ``\{``, ``\,``): GitHub applies
+#: Markdown's escapes before the math, so they'd arrive bare. Notation (docs/metrics.md
+#: has it): pairs i = 1..n of observed o_i and predicted p_i; bars are means, sigma
+#: population standard deviations, r the Pearson correlation; theta an event threshold;
+#: years k = 1..Y with days d and daily means q_{k,d}; ensemble cases c = 1..N with
+#: observation y_c and members x_{c,1..m}. Written from the finalizers above, not the
+#: prose: keep them in step.
+_SUM = r"\sum_{i=1}^{n}"
+_MEAN = r"\frac{1}{n}\sum_{i=1}^{n}"
+_CASES = r"\frac{1}{N}\sum_{c=1}^{N}"
+_ABS_ERR = r"\lvert p_i - o_i \rvert"
+_KGE = r"1 - \sqrt{s_r (r - 1)^2 + s_a (%s - 1)^2 + s_b %s}"
+FORMULAS: dict[str, str] = {
+    "count": "n",
+    # -- errors
+    "mean_error": rf"{_MEAN} (p_i - o_i)",
+    "mean_absolute_error": rf"{_MEAN} {_ABS_ERR}",
+    "mean_square_error": rf"{_MEAN} (p_i - o_i)^2",
+    "root_mean_square_error": rf"\sqrt{{{_MEAN} (p_i - o_i)^2}}",
+    "max_value_delta": r"\max_i p_i - \max_i o_i",
+    # -- relative
+    "relative_bias": rf"\frac{{{_SUM} (p_i - o_i)}}{{{_SUM} o_i}}",
+    "mean_absolute_relative_error": rf"\frac{{{_SUM} {_ABS_ERR}}}{{{_SUM} o_i}}",
+    "multiplicative_bias": r"\frac{\bar{p}}{\bar{o}}",
+    "relative_median": r"\frac{\operatorname{median}(p)}{\operatorname{median}(o)}",
+    "relative_minimum": r"\frac{\min_i p_i}{\min_i o_i}",
+    "relative_maximum": r"\frac{\max_i p_i}{\max_i o_i}",
+    "relative_standard_deviation": r"\frac{\sigma_p}{\sigma_o}",
+    "mean_absolute_percentage_error": (
+        rf"\frac{{100}}{{n_{{o \neq 0}}}} \sum_{{i:\ o_i \neq 0}} "
+        rf"\frac{{{_ABS_ERR}}}{{\lvert o_i \rvert}}"
+    ),
+    "symmetric_mean_absolute_percentage_error": (
+        rf"\frac{{100}}{{n}} {_SUM} \frac{{2 {_ABS_ERR}}}{{\lvert o_i \rvert + \lvert p_i \rvert}}"
+    ),
+    "normalized_mean_absolute_error": (
+        r"\frac{\mathrm{MAE}}{N_o}, \quad N_o = \bar{o} \text{ (default)}, "
+        r"\max_i o_i - \min_i o_i, \text{ a value, or a column's mean}"
+    ),
+    "normalized_root_mean_square_error": (
+        r"\frac{\mathrm{RMSE}}{N_o}, \quad N_o \text{ as for nmae}"
+    ),
+    "mean_absolute_scaled_error": (
+        rf"\frac{{1}}{{n_s}} \sum_{{i:\ s_i > 0}} \frac{{{_ABS_ERR}}}{{s_i}}, "
+        r"\quad s_i = \text{the pair's naive scale}"
+    ),
+    # -- correlation and variability
+    "pearson_correlation": (
+        r"r = \frac{\sum_i (o_i - \bar{o})(p_i - \bar{p})}"
+        r"{\sqrt{\sum_i (o_i - \bar{o})^2 \sum_i (p_i - \bar{p})^2}}"
+    ),
+    "spearman_correlation": (r"r_s = r\big(\operatorname{rank}(o), \operatorname{rank}(p)\big)"),
+    "r_squared": "r^2",
+    "coefficient_of_variation_ratio": r"\frac{\sigma_p / \bar{p}}{\sigma_o / \bar{o}}",
+    "root_mean_standard_deviation_ratio": r"\frac{\mathrm{RMSE}}{\sigma_o}",
+    # -- efficiency
+    "nash_sutcliffe_efficiency": (
+        rf"1 - \frac{{{_SUM} (p_i - o_i)^2}}{{{_SUM} (o_i - \bar{{o}})^2}}"
+    ),
+    "nash_sutcliffe_efficiency_normalized": r"\frac{1}{2 - \mathrm{NSE}}",
+    "kling_gupta_efficiency": (
+        _KGE % (r"\alpha", r"(\beta - 1)^2")
+        + r", \quad \alpha = \frac{\sigma_p}{\sigma_o}, \quad \beta = \frac{\bar{p}}{\bar{o}}"
+    ),
+    "kling_gupta_efficiency_mod1": (
+        _KGE
+        % (r"\gamma", r"(\beta - 1)^2")
+        + r", \quad \gamma = \frac{\sigma_p / \bar{p}}{\sigma_o / \bar{o}}, "
+        r"\quad \beta = \frac{\bar{p}}{\bar{o}}"
+    ),
+    "kling_gupta_efficiency_mod2": (
+        _KGE % (r"\alpha", r"\beta^2") + r", \quad \alpha = \frac{\sigma_p}{\sigma_o}, "
+        r"\quad \beta = \frac{\bar{p} - \bar{o}}{\sigma_o}"
+    ),
+    # -- contingency (an event: a value >= theta)
+    "hits": rf"H = {_SUM} \mathbf{{1}}[o_i \geq \theta \land p_i \geq \theta]",
+    "misses": rf"M = {_SUM} \mathbf{{1}}[o_i \geq \theta \land p_i < \theta]",
+    "false_alarms": rf"F = {_SUM} \mathbf{{1}}[o_i < \theta \land p_i \geq \theta]",
+    "correct_negatives": rf"C = {_SUM} \mathbf{{1}}[o_i < \theta \land p_i < \theta]",
+    "probability_of_detection": r"\frac{H}{H + M}",
+    "probability_of_false_detection": r"\frac{F}{F + C}",
+    "false_alarm_ratio": r"\frac{F}{H + F}",
+    "critical_success_index": r"\frac{H}{H + M + F}",
+    "success_ratio": r"\frac{H}{H + F}",
+    "proportion_correct": r"\frac{H + C}{H + M + F + C}",
+    "frequency_bias_index": r"\frac{H + F}{H + M}",
+    # -- timing
+    "max_value_time_delta": r"t\big(\arg\max_i p_i\big) - t\big(\arg\max_i o_i\big)",
+    "annual_peak_flow_bias": (
+        r"\frac{\sum_k \big(\max_{i \in k} p_i - \max_{i \in k} o_i\big)}"
+        r"{\sum_k \max_{i \in k} o_i}"
+    ),
+    # -- signatures (x: obs or pred, by side)
+    "minimum": r"\min_i x_i",
+    "maximum": r"\max_i x_i",
+    "average": rf"\bar{{x}} = {_MEAN} x_i",
+    "sum": rf"{_SUM} x_i",
+    "variance": rf"{_MEAN} (x_i - \bar{{x}})^2",
+    "max_value_time": r"t\big(\arg\max_i x_i\big)",
+    "center_of_timing": (
+        r"\frac{1}{Y} \sum_{k=1}^{Y} \mathrm{CT}_k, "
+        r"\quad \mathrm{CT}_k = \frac{\sum_d d \cdot q_{k,d}}{\sum_d q_{k,d}}"
+    ),
+    "standard_deviation_of_timing": (
+        r"\frac{1}{Y} \sum_{k=1}^{Y} \sqrt{\frac{\sum_d q_{k,d} (d - \mathrm{CT}_k)^2}"
+        r"{\frac{n_k - 1}{n_k} \sum_d q_{k,d}}}"
+    ),
+    "flow_duration_curve_slope": (r"\frac{\ln Q(e_1) - \ln Q(e_2)}{e_2 - e_1}"),
+    # -- probabilistic
+    "mean_crps_ensemble": (
+        rf"{_CASES} \left[ \frac{{1}}{{m}} \sum_{{j}} \lvert x_{{cj}} - y_c \rvert "
+        r"- \frac{1}{2 m^2} \sum_{j,k} \lvert x_{cj} - x_{ck} \rvert \right]"
+    ),
+    "mean_brier_score": (
+        rf"{_CASES} (f_c - e_c)^2, "
+        r"\quad f_c = \frac{1}{m} \sum_{j=1}^{m} \mathbf{1}[x_{cj} \geq \theta], "
+        r"\quad e_c = \mathbf{1}[y_c \geq \theta]"
+    ),
+    "mean_pinball_loss": (rf"{_MEAN} \max\big(q_i (o_i - p_i),\ (q_i - 1)(o_i - p_i)\big)"),
+    "interval_coverage": rf"{_CASES} \mathbf{{1}}[l_c \leq y_c \leq u_c]",
+    "mean_interval_width": rf"{_CASES} (u_c - l_c)",
+    "mean_interval_score": (
+        rf"{_CASES} \left[ (u_c - l_c) + \frac{{2}}{{\alpha}} (l_c - y_c)_+ "
+        r"+ \frac{2}{\alpha} (y_c - u_c)_+ \right], \quad \alpha = 1 - (q_{hi} - q_{lo})"
+    ),
+    "ensemble_spread": (
+        rf"\sqrt{{{_CASES} s_c^2}}, "
+        r"\quad s_c^2 = \frac{1}{m - 1} \sum_j (x_{cj} - \bar{x}_c)^2"
+    ),
+    "ensemble_mean_root_mean_square_error": rf"\sqrt{{{_CASES} (\bar{{x}}_c - y_c)^2}}",
+    "spread_skill_ratio": (
+        rf"\frac{{\sqrt{{{_CASES} \frac{{m + 1}}{{m}} s_c^2}}}}"
+        rf"{{\sqrt{{{_CASES} (\bar{{x}}_c - y_c)^2}}}}"
+    ),
+    "rank_frequency": rf"{_CASES} \mathbf{{1}}[R_c = \mathrm{{rank}}]",
+    "rank_outlier_fraction": rf"{_CASES} \mathbf{{1}}[R_c = 0 \lor R_c = m]",
+    "rank_histogram_reliability": (
+        r"\sum_{k=0}^{m} \left\lvert f_k - \frac{1}{m + 1} \right\rvert"
+    ),
+}
+for _name, _formula in FORMULAS.items():
+    METRICS[_name] = replace(METRICS[_name], formula=_formula)
 
 
 #: Frozen short names, each for exactly one metric (with its default parameters).
