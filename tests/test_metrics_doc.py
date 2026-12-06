@@ -26,3 +26,13 @@ def test_every_metric_parameter_and_family_is_described():
     assert {e["name"] for e in entries} == set(METRICS)
     assert {p for e in entries for p in e["parameters"]} <= set(PARAMETERS)
     assert {e["family"] for e in entries} <= set(FAMILIES)
+
+
+def test_every_metric_has_a_formula_markdown_can_carry():
+    from teehr_core.metrics.registry import FORMULAS, METRICS
+
+    assert set(FORMULAS) == set(METRICS)
+    for name, formula in FORMULAS.items():
+        assert "|" not in formula, f"{name}: a | breaks Markdown tables (use \\lvert)"
+        assert formula.count("{") == formula.count("}"), f"{name}: unbalanced braces"
+        assert "$" not in formula, f"{name}: the page adds the $$ delimiters"
