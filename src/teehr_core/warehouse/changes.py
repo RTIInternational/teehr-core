@@ -12,9 +12,17 @@ the commits in between, which expiring snapshots throws away, a run records the 
   rewritten into new files): its recorded months changed.
 
 Both survive snapshot expiry. A rewrite (compaction, sorting) after the recorded state makes its
-files look new, so the months it rewrote count as changed: more than changed, never less. When
-changes can't be told (delete files, files without bounds), :attr:`Changes.unknown` says why and
-the caller treats the table as changed everywhere.
+files look new, so the months it rewrote count as changed: more than changed, never less.
+
+While every commit since the recorded state is still in the table's history (snapshots are kept
+longer than runs are apart), the commits themselves say exactly what changed, so that comes
+first: the files each commit added or removed, in the months their bounds span, skipping
+``replace`` commits, which Iceberg's rewrites (compaction, sorting) write and which change no
+rows. A maintenance rewrite then changes nothing for a run. When history was expired, the live
+files are compared as above.
+
+When changes can't be told (delete files, files without bounds), :attr:`Changes.unknown` says why
+and the caller treats the table as changed everywhere.
 """
 
 from collections.abc import Iterator
@@ -23,9 +31,9 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from pyiceberg.conversions import from_bytes
-from pyiceberg.manifest import DataFile, ManifestContent
+from pyiceberg.manifest import DataFile, ManifestContent, ManifestEntryStatus
 from pyiceberg.table import Table
-from pyiceberg.table.snapshots import Snapshot
+from pyiceberg.table.snapshots import Operation, Snapshot
 from pyiceberg.types import DateType, NestedField, PrimitiveType, TimestampType, TimestamptzType
 
 
@@ -166,6 +174,51 @@ def _live_files(
             yield partition, entry.sequence_number, data.record_count, _months(data, time_field)
 
 
+def _commits_since(table: Table, snapshot: Snapshot, sequence: int) -> list[Snapshot] | None:
+    """Return the commits after ``sequence`` that led to ``snapshot``, oldest first.
+
+    None when one of them is no longer in the table's history (expired): they can't be
+    replayed.
+    """
+    out: list[Snapshot] = []
+    current: Snapshot | None = snapshot
+    while current is not None and (current.sequence_number or 0) > sequence:
+        out.append(current)
+        parent = current.parent_snapshot_id
+        current = table.snapshot_by_id(parent) if parent is not None else None
+        if parent is not None and current is None:
+            return None  # expired
+    reached = (current.sequence_number or 0) if current is not None else 0
+    return list(reversed(out)) if reached == sequence else None
+
+
+def _replayed(table: Table, commits: list[Snapshot], time_field: NestedField | None) -> Changes:
+    """Return what ``commits`` changed: the files each added or removed, skipping rewrites."""
+    months: set[str] = set()
+    new_files, added_only = 0, True
+    for commit in commits:
+        if commit.summary is not None and commit.summary.operation == Operation.REPLACE:
+            continue  # a rewrite: the same rows in other files
+        for manifest in commit.manifests(table.io):
+            if manifest.added_snapshot_id != commit.snapshot_id:
+                continue  # written by an earlier commit
+            if manifest.content == ManifestContent.DELETES:
+                if manifest.added_files_count or manifest.existing_files_count:
+                    raise _Unknown("the table has delete files")
+                continue
+            for entry in manifest.fetch_manifest_entry(table.io, discard_deleted=False):
+                if entry.snapshot_id != commit.snapshot_id:
+                    continue
+                if entry.status == ManifestEntryStatus.ADDED:
+                    new_files += 1
+                elif entry.status == ManifestEntryStatus.DELETED:
+                    added_only = False
+                else:
+                    continue
+                months.update(_months(entry.data_file, time_field))
+    return Changes(new_files=new_files, added_only=added_only, months=tuple(sorted(months)))
+
+
 def table_state(
     table: Table, snapshot_id: int | None = None, column: str | None = "value_time"
 ) -> TableState:
@@ -202,6 +255,14 @@ def changes(
     """
     if since is None:
         return _unknown("no earlier state to compare with")
+    try:
+        snapshot = _snapshot(table, snapshot_id)
+        if snapshot is not None:
+            commits = _commits_since(table, snapshot, since.sequence)
+            if commits is not None:
+                return _replayed(table, commits, _time_field(table, column))
+    except _Unknown as exc:
+        return _unknown(str(exc))
     months: set[str] = set()
     new_files = 0
     kept: dict[str, int] = {}

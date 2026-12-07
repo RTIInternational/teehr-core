@@ -293,6 +293,85 @@ def test_a_rewrite_counts_as_changed_never_missed(table) -> None:
     assert wh.changes(table, first).months == ("2026-01",)
 
 
+@pytest.fixture
+def rewrite(monkeypatch):
+    """Rewrite a table's files as Spark's rewrite_data_files does: the same rows in new files,
+    one ``replace`` commit. (PyIceberg doesn't summarize ``replace`` commits itself: it's
+    told to, as for an overwrite.)"""
+    import pyiceberg.table.update.snapshot as producing
+    from pyiceberg.table.snapshots import Operation, Summary
+
+    summarize = producing.update_snapshot_summaries
+
+    def summaries(summary, previous_summary=None):
+        if summary.operation != Operation.REPLACE:
+            return summarize(summary, previous_summary)
+        done = summarize(
+            Summary(Operation.OVERWRITE, **summary.additional_properties), previous_summary
+        )
+        return Summary(Operation.REPLACE, **done.additional_properties)
+
+    monkeypatch.setattr(producing, "update_snapshot_summaries", summaries)
+    return _rewrite
+
+
+def _rewrite(table, where=None) -> None:
+    from pyiceberg.io.pyarrow import _dataframe_to_data_files
+    from pyiceberg.table.snapshots import Operation
+    from pyiceberg.table.update.snapshot import _OverwriteFiles
+
+    table = table.refresh()
+    tasks = list(table.scan(row_filter=where or "True").plan_files())
+    old = [t.file for t in tasks]
+    data = table.scan(row_filter=where or "True").to_arrow()
+    with table.transaction() as tx:
+        new = list(_dataframe_to_data_files(table_metadata=tx.table_metadata, df=data, io=table.io))
+        producer = _OverwriteFiles(operation=Operation.REPLACE, transaction=tx, io=table.io)
+        with producer as replace:
+            for f in old:
+                replace.delete_data_file(f)
+            for f in new:
+                replace.append_data_file(f)
+    assert table.refresh().current_snapshot().summary.operation == Operation.REPLACE
+
+
+def test_a_maintenance_rewrite_changes_nothing(table, rewrite) -> None:
+    wh.upsert(table, rows(("a", 0, 1.0), ("a", 40, 2.0)))
+    first = state(table)
+    rewrite(table)
+    unchanged = wh.changes(table.refresh(), first)
+    assert not unchanged.changed and unchanged.months == ()
+
+
+def test_writes_around_a_rewrite_are_still_seen(table, rewrite) -> None:
+    wh.upsert(table, rows(("a", 0, 1.0), ("a", 40, 2.0)))
+    first = state(table)
+    wh.upsert(table, rows(("b", 40, 3.0)))  # February, then rewritten with January's rows
+    rewrite(table)
+    seen = wh.changes(table.refresh(), first)
+    assert seen.months == ("2026-02",) and seen.added_only
+
+
+def test_a_rewrite_of_a_table_without_the_column(catalog, rewrite) -> None:
+    columns = [{"name": "series_key", "type": "string", "required": True}]
+    table = create(catalog, "series", columns, ["series_key"], wh.Layout())
+    schema = wh.iceberg_schema(columns).as_arrow()
+    wh.insert_missing(table, pa.table({"series_key": ["a", "b"]}, schema=schema))
+    first = state(table)
+    rewrite(table)
+    assert not wh.changes(table.refresh(), first).changed
+
+
+def test_without_the_history_a_rewrite_counts_as_changed(table, rewrite) -> None:
+    wh.upsert(table, rows(("a", 0, 1.0)))
+    first = state(table)
+    recorded = table.refresh().current_snapshot().snapshot_id
+    rewrite(table)
+    table.refresh().maintenance.expire_snapshots().by_ids([recorded]).commit()
+    # The commits since can't be replayed: the live files are compared, more than changed.
+    assert wh.changes(table.refresh(), first).months == ("2026-01",)
+
+
 def test_no_earlier_state(table) -> None:
     assert wh.changes(table, None).unknown == "no earlier state to compare with"
 
