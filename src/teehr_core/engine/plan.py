@@ -157,6 +157,8 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
     observed = _timeseries(catalog, spec.inputs.primary.dataset, ("observed",), "observed")
     assert observed.unit is not None
     unit = spec.output.unit or observed.unit
+    if catalog.units is not None:  # by its symbol: a spec may name it by an alias (cfs)
+        unit = catalog.units.canonical(unit)
     try:
         observed_conversion = conversion_between(catalog.units, observed.unit, unit)
     except UnitError as exc:
