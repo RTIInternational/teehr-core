@@ -17,6 +17,7 @@ from teehr_core.engine import Catalog, Dataset, PlanError
 from teehr_core.model.contract import TIMESTAMP
 from teehr_core.model.periods import PeriodRegistry
 from teehr_core.model.units import UnitRegistry
+from teehr_core.spec import load_spec
 from tests.golden_utils import assert_matches
 
 SPECS = Path(__file__).parent / "specs"
@@ -1002,3 +1003,36 @@ def test_transform_offset_converts_by_scale_to_the_evaluation_unit(hydro: Catalo
     assert run({"value": 0.028316846592, "unit": "m3/s"}) == pytest.approx(in_cfs, rel=1e-12)
     # Differences of logs don't change with the unit when the offset scales with it.
     assert run({"value": 1, "unit": "[cft_i]/s"}, unit="m3/s") == pytest.approx(in_cfs, rel=1e-9)
+
+
+def test_an_output_unit_given_by_alias_is_planned_as_its_symbol(hydro: Catalog) -> None:
+    """``output.unit: cfs`` evaluates in cfs, and plans (and so labels results) by the
+    symbol, ``[cft_i]/s``; thresholds may use aliases too."""
+    spec = load_spec(
+        {
+            "version": 1,
+            "name": "a",
+            "inputs": {
+                "primary": {"dataset": "usgs_streamflow"},
+                "secondary": {"dataset": "nwm31_short_range"},
+            },
+            "pair": {"relation": "usgs_nwm31_crosswalk"},
+            "aggregate": [
+                {
+                    "group_by": ["primary_series_key"],
+                    "metrics": [
+                        "count",
+                        {"name": "hits", "threshold": {"value": 1000, "unit": "ft3/s"}},
+                    ],
+                }
+            ],
+            "output": {"unit": "cfs"},
+        }
+    )
+    plan = engine.build_plan(spec, hydro)
+    assert plan.unit == "[cft_i]/s"
+    by_symbol = engine.build_plan(
+        spec.model_copy(update={"output": spec.output.model_copy(update={"unit": "[cft_i]/s"})}),
+        hydro,
+    )
+    assert plan.observed_conversion == by_symbol.observed_conversion
