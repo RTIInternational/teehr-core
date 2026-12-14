@@ -17,7 +17,7 @@ from typing import Any
 
 from teehr_core.engine.catalog import Catalog, Dataset
 from teehr_core.engine.duckdb_backend import DuckDBBackend, EvaluationResult
-from teehr_core.engine.plan import Plan, PlanError, build_plan
+from teehr_core.engine.plan import Plan, PlanError, build_plan, relation_direction
 from teehr_core.model.contract import ContractError
 from teehr_core.model.periods import PeriodRegistry
 from teehr_core.model.units import UnitRegistry
@@ -33,6 +33,7 @@ __all__ = [
     "PlanError",
     "build_plan",
     "evaluate",
+    "relation_direction",
 ]
 
 

@@ -41,7 +41,10 @@ class Dataset:
     ``series_table`` names a time series dataset's series table, and a crosswalk's
     ``left_series_table`` and ``right_series_table`` the two it links: with them, a plan
     refuses a crosswalk made for other series (keys are source IDs, so another model
-    version's crosswalk would otherwise pair quietly).
+    version's crosswalk would otherwise pair quietly). ``location_layer`` is the layer its
+    series' locations are in unless a series names its own: with it, a plan refuses
+    pairing on keys across layers. Names are compared as given, so a catalog gives each
+    in one form.
     """
 
     name: str
@@ -56,6 +59,7 @@ class Dataset:
     period: str | None = None
     kind: str | None = None
     series_table: str | None = None
+    location_layer: str | None = None
     left_series_table: str | None = None
     right_series_table: str | None = None
 
@@ -148,8 +152,9 @@ class Catalog:
 
         Each entry under ``datasets`` gives ``role``, ``file`` and, as applicable,
         ``series_file``, ``variable``, ``unit``, ``statistic``, ``period``, ``kind``,
-        ``series_table``, ``left_series_table`` and ``right_series_table``. An optional
-        ``variables`` maps a variable to its canonical unit. Other keys are ignored.
+        ``series_table``, ``location_layer``, ``left_series_table`` and
+        ``right_series_table``. An optional ``variables`` maps a variable to its canonical
+        unit. Other keys are ignored.
         """
         path = Path(path)
         meta = yaml.safe_load(path.read_text())
@@ -169,6 +174,7 @@ class Catalog:
                     period=entry.get("period"),
                     kind=entry.get("kind"),
                     series_table=entry.get("series_table"),
+                    location_layer=entry.get("location_layer"),
                     left_series_table=entry.get("left_series_table"),
                     right_series_table=entry.get("right_series_table"),
                 )

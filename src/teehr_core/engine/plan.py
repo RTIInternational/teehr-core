@@ -9,7 +9,7 @@ plan. Backends turn a :class:`Plan` into Arrow results.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -207,8 +207,6 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
                         f"{spec.pair.on_attribute!r} to pair on"
                     )
             _same_layer(spec.pair.on_attribute, observed, ds)
-        if relation is not None:
-            _bound(relation, observed, ds)
         if needs_reference_time and "reference_time" not in ds.table.column_names:
             raise PlanError(f"lead_time_bins needs reference_time, which {ds.name!r} doesn't have")
         predicted.append(
@@ -216,6 +214,9 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
                 ds, _filter_sql(catalog, ds, ref.filter), conversion, _side_periods(catalog, ds)
             )
         )
+
+    if relation is not None:
+        _bound(relation, observed, [p.dataset for p in predicted if p.generate is None])
 
     aux = {
         f.name: _naive_scale(catalog, f, observed, unit)
@@ -438,22 +439,50 @@ def _climatology(
         raise PlanError(f"cannot pair {label!r} with {observed.name!r}: {exc}") from exc
 
 
-def _bound(relation: Dataset, observed: Dataset, ds: Dataset) -> None:
-    """Refuse a crosswalk that links other series tables than the inputs' (where known)."""
-    for side, want in ((observed, relation.left_series_table),
-                       (ds, relation.right_series_table)):  # fmt: skip
-        if want and side.series_table and side.series_table != want:
-            raise PlanError(
-                f"relation {relation.name!r} links {relation.left_series_table} to "
-                f"{relation.right_series_table}, not {observed.name!r}'s series "
-                f"({observed.series_table}) to {ds.name!r}'s ({ds.series_table})"
-            )
+def relation_direction(
+    relation: str, left: str, right: str, primary: str | None, secondaries: Sequence[str | None]
+) -> bool:
+    """Check that crosswalk ``relation`` links the inputs' series tables; return its direction.
+
+    ``left`` and ``right`` are the series tables it links; ``primary`` and
+    ``secondaries`` the inputs'. True when it runs right to left (its left keys are the
+    secondaries'). Raises :class:`PlanError` unless it links the primary's to every
+    secondary's, one way or the other. Keys are source IDs, so another series table's
+    crosswalk (say NWM 3.0's on 3.1 data) would otherwise pair quietly.
+    """
+    if primary == left and all(s == right for s in secondaries):
+        return False
+    if primary == right and all(s == left for s in secondaries) and left != right:
+        return True
+    raise PlanError(
+        f"relation {relation!r} links {left} to {right}, not the primary input's series "
+        "to every secondary's"
+    )
+
+
+def _bound(relation: Dataset, observed: Dataset, predicted: list[Dataset]) -> None:
+    """Refuse a crosswalk for other series tables than the inputs' (where all are named)."""
+    left, right = relation.left_series_table, relation.right_series_table
+    tables = [ds.series_table for ds in predicted]
+    if not (left and right and observed.series_table and all(tables)):
+        return
+    if relation_direction(relation.name, left, right, observed.series_table, tables):
+        raise PlanError(
+            f"relation {relation.name!r} runs from the secondary inputs' series to the "
+            "primary's: its left keys must be the primary's"
+        )
 
 
 def _layers(ds: Dataset) -> set[str]:
-    if ds.series is None or "location_layer" not in ds.series.column_names:
-        return set()
-    return {v for v in pc.unique(ds.series["location_layer"]).to_pylist() if v is not None}
+    """Return the location layers ``ds``'s series are in: each one's own, else the dataset's.
+
+    With no series rows (a plan made before reading them), the dataset's.
+    """
+    series = ds.series
+    if series is None or not series.num_rows or "location_layer" not in series.column_names:
+        return {ds.location_layer} if ds.location_layer else set()
+    layers = pc.unique(series["location_layer"]).to_pylist()
+    return {layer for v in layers if (layer := v or ds.location_layer)}
 
 
 def _same_layer(attribute: str, observed: Dataset, ds: Dataset) -> None:
