@@ -5,6 +5,7 @@ datasets:
     role: observed
     file: usgs_streamflow.parquet
     series_file: usgs_streamflow__series.parquet
+    series_table: usgs_streamflow__series
     variable: streamflow
     unit: '[cft_i]/s'
     statistic: inst
@@ -13,6 +14,7 @@ datasets:
     role: forecast
     file: nwm31_short_range.parquet
     series_file: nwm31__series.parquet
+    series_table: nwm31__series
     variable: streamflow
     unit: m3/s
     statistic: inst
@@ -21,6 +23,7 @@ datasets:
     role: forecast
     file: nwm31_medium_range_mem1.parquet
     series_file: nwm31__series.parquet
+    series_table: nwm31__series
     variable: streamflow
     unit: m3/s
     statistic: inst
@@ -29,4 +32,6 @@ datasets:
     role: auxiliary
     kind: crosswalk
     file: usgs_nwm31_crosswalk.parquet
+    left_series_table: usgs_streamflow__series
+    right_series_table: nwm31__series
     source: USGS NLDI (nwissite -> NHDPlusV2 COMID == NWM CONUS feature_id)

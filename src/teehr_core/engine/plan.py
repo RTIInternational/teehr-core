@@ -206,6 +206,9 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
                         f"{side.name!r} has no series attribute "
                         f"{spec.pair.on_attribute!r} to pair on"
                     )
+            _same_layer(spec.pair.on_attribute, observed, ds)
+        if relation is not None:
+            _bound(relation, observed, ds)
         if needs_reference_time and "reference_time" not in ds.table.column_names:
             raise PlanError(f"lead_time_bins needs reference_time, which {ds.name!r} doesn't have")
         predicted.append(
@@ -433,6 +436,39 @@ def _climatology(
         return clim, conversion_between(catalog.units, clim.unit, unit)
     except UnitError as exc:
         raise PlanError(f"cannot pair {label!r} with {observed.name!r}: {exc}") from exc
+
+
+def _bound(relation: Dataset, observed: Dataset, ds: Dataset) -> None:
+    """Refuse a crosswalk that links other series tables than the inputs' (where known)."""
+    for side, want in ((observed, relation.left_series_table),
+                       (ds, relation.right_series_table)):  # fmt: skip
+        if want and side.series_table and side.series_table != want:
+            raise PlanError(
+                f"relation {relation.name!r} links {relation.left_series_table} to "
+                f"{relation.right_series_table}, not {observed.name!r}'s series "
+                f"({observed.series_table}) to {ds.name!r}'s ({ds.series_table})"
+            )
+
+
+def _layers(ds: Dataset) -> set[str]:
+    if ds.series is None or "location_layer" not in ds.series.column_names:
+        return set()
+    return {v for v in pc.unique(ds.series["location_layer"]).to_pylist() if v is not None}
+
+
+def _same_layer(attribute: str, observed: Dataset, ds: Dataset) -> None:
+    """Refuse pairing on keys across location layers (where known).
+
+    A key is a source's ID, unique only within its layer.
+    """
+    if attribute not in ("series_key", "location_key"):
+        return
+    ours, theirs = _layers(observed), _layers(ds)
+    if ours and theirs and len(ours | theirs) > 1:
+        raise PlanError(
+            f"cannot pair {ds.name!r} with {observed.name!r} on {attribute!r}: their series "
+            f"are in different location layers ({', '.join(sorted(ours | theirs))})"
+        )
 
 
 def _same_variable(ds: Dataset, observed: Dataset, label: str) -> None:

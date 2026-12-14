@@ -490,6 +490,47 @@ def test_plan_errors(hydro: Catalog) -> None:
         engine.evaluate(spec_dict(fields=[{"name": "primary_value", "expr": "1"}]), hydro)
 
 
+def test_crosswalk_must_link_the_inputs_series(hydro: Catalog) -> None:
+    """Keys are source IDs: another NWM version's crosswalk would pair quietly, so a
+    crosswalk for other series tables is refused where the catalog names them."""
+    xw = hydro["usgs_nwm31_crosswalk"]
+
+    def with_crosswalk(**changes: Any) -> Catalog:
+        return Catalog([*hydro, replace(xw, **changes)], hydro.units, hydro.periods)
+
+    with pytest.raises(PlanError, match="links usgs_streamflow__series to nwm30__series"):
+        engine.evaluate(spec_dict(), with_crosswalk(right_series_table="nwm30__series"))
+    unnamed = with_crosswalk(left_series_table=None, right_series_table=None)
+    assert engine.evaluate(spec_dict(), unnamed).table.num_rows == 3
+
+
+def test_pairing_on_keys_stays_within_a_layer(hydro: Catalog) -> None:
+    """A location key is unique only within its layer, so pairing on it across layers is
+    refused where the series name their layers."""
+    xw = hydro["usgs_nwm31_crosswalk"].table.to_pylist()
+    gage_of = {r["right_key"]: r["left_key"] for r in xw}
+    obs, fc = hydro["usgs_streamflow"], hydro["nwm31_short_range"]
+    assert obs.series is not None and fc.series is not None
+    obs_series = obs.series.append_column("location_layer", pa.array(["usgs_gages"] * 3))
+
+    def run(layer: str) -> int:
+        reaches = fc.series["series_key"].to_pylist()
+        series = pa.table({"series_key": reaches,
+                           "location_key": [gage_of[r] for r in reaches],
+                           "location_layer": [layer] * len(reaches)})  # fmt: skip
+        catalog = Catalog(
+            [*hydro, replace(obs, series=obs_series), replace(fc, series=series)],
+            hydro.units,
+            hydro.periods,
+        )
+        spec = spec_dict(pair={"on_attribute": "location_key"})
+        return engine.evaluate(spec, catalog).table.num_rows
+
+    assert run("usgs_gages") == 3
+    with pytest.raises(PlanError, match="different location layers"):
+        run("nhd_reaches")
+
+
 def _energy_with(catalog: Catalog, **changes: Any) -> Catalog:
     fc = catalog["load_dayahead"]
     return Catalog([catalog["load_actual"], replace(fc, **changes)], catalog.units, catalog.periods)
