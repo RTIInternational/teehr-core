@@ -119,7 +119,10 @@ def test_calendar_values_pair_on_their_occurrence(units: Any) -> None:
         engine.evaluate(spec, catalog)  # pairing on an attribute needs series catalogs
     series = pa.table({"series_key": ["basin-a"]})
     catalog = Catalog(
-        [Dataset(**{**d.__dict__, "series": series}) for d in (observed, forecast)],
+        [
+            Dataset(**{**d.__dict__, "series": series, "location_layer": "basins"})
+            for d in (observed, forecast)
+        ],
         units,
         PeriodRegistry([APR_JUL]),
     )

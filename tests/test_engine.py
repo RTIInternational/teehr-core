@@ -492,7 +492,7 @@ def test_plan_errors(hydro: Catalog) -> None:
 
 def test_crosswalk_must_link_the_inputs_series(hydro: Catalog) -> None:
     """Keys are source IDs: another NWM version's crosswalk would pair quietly, so a
-    crosswalk for other series tables is refused where the catalog names them."""
+    crosswalk for other series tables is refused, and so is one that can't be checked."""
     xw = hydro["usgs_nwm31_crosswalk"]
 
     def with_crosswalk(**changes: Any) -> Catalog:
@@ -500,27 +500,35 @@ def test_crosswalk_must_link_the_inputs_series(hydro: Catalog) -> None:
 
     with pytest.raises(PlanError, match="links usgs_streamflow__series to nwm30__series"):
         engine.evaluate(spec_dict(), with_crosswalk(right_series_table="nwm30__series"))
-    reversed_ = with_crosswalk(left_series_table="nwm31__series",
-                               right_series_table="usgs_streamflow__series")  # fmt: skip
-    with pytest.raises(PlanError, match="left keys must be the primary's"):
-        engine.evaluate(spec_dict(), reversed_)
+    turned = {"left_key": "right_key", "right_key": "left_key"}
+    reversed_ = with_crosswalk(
+        table=xw.table.rename_columns([turned.get(c, c) for c in xw.table.column_names]),
+        left_series_table="nwm31__series",
+        right_series_table="usgs_streamflow__series",
+    )
+    assert (
+        engine.evaluate(spec_dict(), reversed_).table == engine.evaluate(spec_dict(), hydro).table
+    )
     unnamed = with_crosswalk(left_series_table=None, right_series_table=None)
-    assert engine.evaluate(spec_dict(), unnamed).table.num_rows == 3
+    with pytest.raises(PlanError, match="can't be checked: name the series table of usgs_nwm31"):
+        engine.evaluate(spec_dict(), unnamed)
 
 
 def test_relation_direction() -> None:
-    """Shared with the control plane, which turns a right-to-left crosswalk round."""
+    """True for a right-to-left crosswalk, which a plan turns round."""
     assert engine.relation_direction("x", "a", "b", "a", ["b", "b"]) is False
     assert engine.relation_direction("x", "a", "b", "b", ["a"]) is True
     with pytest.raises(PlanError, match="not the primary input's series"):
         engine.relation_direction("x", "a", "b", "a", ["b", "c"])
     with pytest.raises(PlanError, match="not the primary input's series"):
         engine.relation_direction("x", "a", "a", "a", ["b"])
+    with pytest.raises(PlanError, match="isn't named"):
+        engine.relation_direction("x", None, "b", None, ["b"])
 
 
 def test_pairing_on_keys_stays_within_a_layer(hydro: Catalog) -> None:
-    """A location key is unique only within its layer, so pairing on it across layers is
-    refused where the catalog names the layers: a series' own, else its dataset's."""
+    """A location key is unique only within its layer, so keys pair only within one: a
+    series' own, else its dataset's. A plan warns when two inputs share none."""
     xw = hydro["usgs_nwm31_crosswalk"].table.to_pylist()
     gage_of = {r["right_key"]: r["left_key"] for r in xw}
     obs, fc = hydro["usgs_streamflow"], hydro["nwm31_short_range"]
@@ -540,12 +548,29 @@ def test_pairing_on_keys_stays_within_a_layer(hydro: Catalog) -> None:
         return engine.evaluate(spec, catalog).table.num_rows
 
     assert run("usgs_gages") == 3
-    assert run(None) == 3  # the forecast's layer isn't known
     assert run("nhd_reaches", ["usgs_gages"] * 3) == 3  # each series names its own
-    with pytest.raises(PlanError, match="different location layers"):
-        run("nhd_reaches")
-    with pytest.raises(PlanError, match="different location layers"):
-        run("usgs_gages", ["usgs_gages", None, "nhd_reaches"])
+    assert run("usgs_gages", ["usgs_gages", None, "nhd_reaches"]) == 2
+    with pytest.warns(UserWarning, match="share none"):
+        assert run("nhd_reaches") == 0
+    with pytest.warns(UserWarning, match="share none"):
+        assert run(None) == 0  # a layer only one side names
+
+    def unlayered(series_table: str | None) -> int:
+        """Neither names a layer: keys are unique only within a series table."""
+        catalog = Catalog(
+            [*hydro, replace(obs, series_table=obs.series_table if series_table else None),
+             replace(fc, series=located, series_table=series_table)],
+            hydro.units,
+            hydro.periods,
+        )  # fmt: skip
+        spec = spec_dict(pair={"on_attribute": "location_key"})
+        return engine.evaluate(spec, catalog).table.num_rows
+
+    assert unlayered(obs.series_table) == 3
+    with pytest.warns(UserWarning, match="share none"):
+        assert unlayered("nwm31__series") == 0
+    with pytest.warns(UserWarning, match="share none"):
+        assert unlayered(None) == 0
     # Planned before reading the series rows: the datasets' layers.
     unread = located.slice(0, 0).append_column("location_layer", pa.array([], pa.string()))
     catalog = Catalog(
@@ -554,8 +579,8 @@ def test_pairing_on_keys_stays_within_a_layer(hydro: Catalog) -> None:
         hydro.units,
         hydro.periods,
     )  # fmt: skip
-    with pytest.raises(PlanError, match="different location layers"):
-        engine.build_plan(load_spec(spec_dict(pair={"on_attribute": "location_key"})), catalog)
+    plan = engine.build_plan(load_spec(spec_dict(pair={"on_attribute": "location_key"})), catalog)
+    assert len(plan.warnings) == 1
 
 
 def _energy_with(catalog: Catalog, **changes: Any) -> Catalog:

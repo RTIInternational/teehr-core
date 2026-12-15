@@ -120,9 +120,16 @@ def catalog(rows: list[dict[str, Any]], kind: str) -> Catalog:
     common = {"variable": "v", "unit": "m", "statistic": "inst"}
     return Catalog(
         [
-            Dataset("obs", "observed", obs, **common),  # type: ignore[arg-type]
-            Dataset("fc", "forecast", pa.table(fc), **common),  # type: ignore[arg-type]
-            Dataset("xw", "auxiliary", xw, kind="crosswalk"),
+            Dataset("obs", "observed", obs, series_table="obs__series", **common),  # type: ignore[arg-type]
+            Dataset("fc", "forecast", pa.table(fc), series_table="fc__series", **common),  # type: ignore[arg-type]
+            Dataset(
+                "xw",
+                "auxiliary",
+                xw,
+                kind="crosswalk",
+                left_series_table="obs__series",
+                right_series_table="fc__series",
+            ),
         ]
     )
 

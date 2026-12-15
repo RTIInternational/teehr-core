@@ -38,13 +38,13 @@ class Dataset:
     the optional series catalog. For ``auxiliary`` datasets, ``kind`` says what the table
     is (e.g. ``crosswalk``).
 
-    ``series_table`` names a time series dataset's series table, and a crosswalk's
-    ``left_series_table`` and ``right_series_table`` the two it links: with them, a plan
-    refuses a crosswalk made for other series (keys are source IDs, so another model
-    version's crosswalk would otherwise pair quietly). ``location_layer`` is the layer its
-    series' locations are in unless a series names its own: with it, a plan refuses
-    pairing on keys across layers. Names are compared as given, so a catalog gives each
-    in one form.
+    Keys are source IDs, so they need context to pair. ``series_table`` names a time
+    series dataset's series table (a derived dataset's: the one it was built from), and a
+    crosswalk's ``left_series_table`` and ``right_series_table`` the two it links: a plan
+    using a crosswalk or derived dataset refuses one made for other series, or one it
+    can't check. ``location_layer`` is the layer its series' locations are in unless a
+    series names its own: keys pair on an attribute only within a layer (with none, a
+    series table). Names are compared as given, so a catalog gives each in one form.
     """
 
     name: str
@@ -152,9 +152,9 @@ class Catalog:
 
         Each entry under ``datasets`` gives ``role``, ``file`` and, as applicable,
         ``series_file``, ``variable``, ``unit``, ``statistic``, ``period``, ``kind``,
-        ``series_table``, ``location_layer``, ``left_series_table`` and
-        ``right_series_table``. An optional ``variables`` maps a variable to its canonical
-        unit. Other keys are ignored.
+        ``series_table`` (default: the series file's name), ``location_layer``,
+        ``left_series_table`` and ``right_series_table``. An optional ``variables`` maps a
+        variable to its canonical unit. Other keys are ignored.
         """
         path = Path(path)
         meta = yaml.safe_load(path.read_text())
@@ -173,7 +173,8 @@ class Catalog:
                     statistic=entry.get("statistic"),
                     period=entry.get("period"),
                     kind=entry.get("kind"),
-                    series_table=entry.get("series_table"),
+                    series_table=entry.get("series_table")
+                    or (Path(series_file).stem if series_file else None),
                     location_layer=entry.get("location_layer"),
                     left_series_table=entry.get("left_series_table"),
                     right_series_table=entry.get("right_series_table"),

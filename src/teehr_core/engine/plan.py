@@ -133,6 +133,8 @@ class Plan:
     observed_periods: SidePeriods = field(
         default_factory=lambda: SidePeriods({INSTANT: Period(INSTANT, "instant")}, INSTANT)
     )
+    #: What the evaluation does that it may not expect (e.g. inputs in no shared layer).
+    warnings: tuple[str, ...] = ()
 
 
 def _timeseries(catalog: Catalog, name: str, roles: tuple[str, ...], what: str) -> Dataset:
@@ -206,7 +208,6 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
                         f"{side.name!r} has no series attribute "
                         f"{spec.pair.on_attribute!r} to pair on"
                     )
-            _same_layer(spec.pair.on_attribute, observed, ds)
         if needs_reference_time and "reference_time" not in ds.table.column_names:
             raise PlanError(f"lead_time_bins needs reference_time, which {ds.name!r} doesn't have")
         predicted.append(
@@ -215,8 +216,12 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
             )
         )
 
+    linked = [d for p in predicted if (d := _linked(p)) is not None]
     if relation is not None:
-        _bound(relation, observed, [p.dataset for p in predicted if p.generate is None])
+        relation = _bound(relation, observed, linked)
+    warnings = []
+    if spec.pair.on_attribute in ("series_key", "location_key"):
+        warnings = [w for d in linked if (w := _layer_warning(observed, d))]
 
     aux = {
         f.name: _naive_scale(catalog, f, observed, unit)
@@ -242,6 +247,7 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
         unit=unit,
         observed_conversion=observed_conversion,
         observed_periods=observed_periods,
+        warnings=tuple(warnings),
     )
 
 
@@ -433,6 +439,7 @@ def _climatology(
         raise PlanError(f"{name!r} is not a climatology dataset")
     assert clim.unit is not None
     _same_variable(clim, observed, label)
+    _keyed_like(clim, observed, label)
     try:
         return clim, conversion_between(catalog.units, clim.unit, unit)
     except UnitError as exc:
@@ -440,16 +447,23 @@ def _climatology(
 
 
 def relation_direction(
-    relation: str, left: str, right: str, primary: str | None, secondaries: Sequence[str | None]
+    relation: str,
+    left: str | None,
+    right: str | None,
+    primary: str | None,
+    secondaries: Sequence[str | None],
 ) -> bool:
     """Check that crosswalk ``relation`` links the inputs' series tables; return its direction.
 
     ``left`` and ``right`` are the series tables it links; ``primary`` and
     ``secondaries`` the inputs'. True when it runs right to left (its left keys are the
     secondaries'). Raises :class:`PlanError` unless it links the primary's to every
-    secondary's, one way or the other. Keys are source IDs, so another series table's
-    crosswalk (say NWM 3.0's on 3.1 data) would otherwise pair quietly.
+    secondary's, one way or the other, or if a name is missing. Keys are source IDs, so
+    another series table's crosswalk (say NWM 3.0's on 3.1 data) would otherwise pair
+    quietly.
     """
+    if not (left and right and primary and all(secondaries)):
+        raise PlanError(f"relation {relation!r} can't be checked: a series table isn't named")
     if primary == left and all(s == right for s in secondaries):
         return False
     if primary == right and all(s == left for s in secondaries) and left != right:
@@ -460,43 +474,89 @@ def relation_direction(
     )
 
 
-def _bound(relation: Dataset, observed: Dataset, predicted: list[Dataset]) -> None:
-    """Refuse a crosswalk for other series tables than the inputs' (where all are named)."""
+def _linked(p: PlannedInput) -> Dataset | None:
+    """Return the dataset whose series a predicted input pairs through.
+
+    Its own, or a persistence or blend's forecast (``like``); None for climatology, keyed
+    by the observed series.
+    """
+    if p.generate is None:
+        return p.dataset
+    return None if p.generate.generate == "climatology" else p.like
+
+
+def _bound(relation: Dataset, observed: Dataset, linked: list[Dataset]) -> Dataset:
+    """Check that crosswalk ``relation`` links the observed series to the linked datasets'.
+
+    Returns it running from the observed series (turned round if need be). Every series
+    table must be named to check it.
+    """
     left, right = relation.left_series_table, relation.right_series_table
-    tables = [ds.series_table for ds in predicted]
-    if not (left and right and observed.series_table and all(tables)):
-        return
-    if relation_direction(relation.name, left, right, observed.series_table, tables):
+    unnamed = [ds.name for ds in (observed, *linked) if not ds.series_table]
+    if not (left and right) or unnamed:
+        sides = [] if left and right else [f"{relation.name} (left and right)"]
         raise PlanError(
-            f"relation {relation.name!r} runs from the secondary inputs' series to the "
-            "primary's: its left keys must be the primary's"
+            f"relation {relation.name!r} can't be checked: name the series table of "
+            f"{', '.join(sides + unnamed)}"
         )
+    tables = [ds.series_table for ds in linked]
+    if not relation_direction(relation.name, left, right, observed.series_table, tables):
+        return relation
+    turned = {"left_key": "right_key", "right_key": "left_key"}
+    table = relation.table.rename_columns([turned.get(c, c) for c in relation.table.column_names])
+    return replace(relation, table=table, left_series_table=right, right_series_table=left)
 
 
-def _layers(ds: Dataset) -> set[str]:
-    """Return the location layers ``ds``'s series are in: each one's own, else the dataset's.
+def key_scope(location_layer: str | None, series_table: str | None) -> str | None:
+    """Return where a series' keys are unique: its location layer, else its series table.
+
+    Keys are source IDs, so keys match only within one scope. None when neither is known:
+    such keys match none.
+    """
+    if location_layer:
+        return location_layer
+    return f"series table {series_table}" if series_table else None
+
+
+def _scopes(ds: Dataset) -> set[str | None]:
+    """Return where ``ds``'s series' keys are unique: each one's layer, else its dataset's.
 
     With no series rows (a plan made before reading them), the dataset's.
     """
     series = ds.series
     if series is None or not series.num_rows or "location_layer" not in series.column_names:
-        return {ds.location_layer} if ds.location_layer else set()
+        return {key_scope(ds.location_layer, ds.series_table)}
     layers = pc.unique(series["location_layer"]).to_pylist()
-    return {layer for v in layers if (layer := v or ds.location_layer)}
+    return {key_scope(v or ds.location_layer, ds.series_table) for v in layers}
 
 
-def _same_layer(attribute: str, observed: Dataset, ds: Dataset) -> None:
-    """Refuse pairing on keys across location layers (where known).
+def _layer_warning(observed: Dataset, ds: Dataset) -> str | None:
+    """Warn when keys can't pair: they pair only within a layer (or series table)."""
+    ours, theirs = _scopes(observed), _scopes(ds)
+    if (ours & theirs) - {None}:
+        return None
 
-    A key is a source's ID, unique only within its layer.
-    """
-    if attribute not in ("series_key", "location_key"):
-        return
-    ours, theirs = _layers(observed), _layers(ds)
-    if ours and theirs and len(ours | theirs) > 1:
+    def names(scopes: set[str | None]) -> str:
+        return ", ".join(sorted(scope or "none named" for scope in scopes))
+
+    return (
+        f"{ds.name!r} pairs with no {observed.name!r} series: keys pair only within a "
+        "location layer (or, with none, a series table), and theirs share none "
+        f"({names(theirs)}; {names(ours)})"
+    )
+
+
+def _keyed_like(ds: Dataset, observed: Dataset, label: str) -> None:
+    """Refuse a dataset built from other series than the observed input's (both named)."""
+    if not (ds.series_table and observed.series_table):
         raise PlanError(
-            f"cannot pair {ds.name!r} with {observed.name!r} on {attribute!r}: their series "
-            f"are in different location layers ({', '.join(sorted(ours | theirs))})"
+            f"{label}: name the series table {ds.name!r} was built from, and "
+            f"{observed.name!r}'s, to check its keys are the observed series'"
+        )
+    if ds.series_table != observed.series_table:
+        raise PlanError(
+            f"{label}: {ds.name!r} was built from series table {ds.series_table}, "
+            f"not {observed.name!r}'s ({observed.series_table})"
         )
 
 
@@ -548,6 +608,7 @@ def _percentile(catalog: Catalog, f: PercentileField, observed: Dataset, unit: s
         raise PlanError(f"field {f.name!r}: {f.from_!r} is not a percentiles dataset")
     assert ds.unit is not None and observed.unit is not None
     _same_variable(ds, observed, f"field {f.name!r}")
+    _keyed_like(ds, observed, f"field {f.name!r}")
     try:
         conversion_between(catalog.units, ds.unit, observed.unit)  # same dimension
         conv = conversion_between(catalog.units, ds.unit, unit)
@@ -575,6 +636,7 @@ def _naive_scale(catalog: Catalog, f: NaiveScaleField, observed: Dataset, unit: 
         raise PlanError(f"field {f.name!r}: {f.from_!r} is not a naive_scale dataset")
     assert ds.unit is not None and observed.unit is not None
     _same_variable(ds, observed, f"field {f.name!r}")
+    _keyed_like(ds, observed, f"field {f.name!r}")
     try:
         conversion_between(catalog.units, ds.unit, observed.unit)  # same dimension
         factor = conversion_between(catalog.units, ds.unit, unit).scale

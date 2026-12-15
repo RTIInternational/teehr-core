@@ -327,6 +327,7 @@ def test_water_years_and_gumboot_through_the_engine() -> None:
                         "value": obs,
                     }
                 ),
+                series_table="obs__series",
                 **common,
             ),  # type: ignore[arg-type]
             Dataset(
@@ -339,6 +340,7 @@ def test_water_years_and_gumboot_through_the_engine() -> None:
                         "value": obs * 1.2,
                     }
                 ),
+                series_table="sim__series",
                 **common,
             ),  # type: ignore[arg-type]
             Dataset(
@@ -346,6 +348,8 @@ def test_water_years_and_gumboot_through_the_engine() -> None:
                 "auxiliary",
                 pa.table({"left_key": ["o"], "right_key": ["s"]}),
                 kind="crosswalk",
+                left_series_table="obs__series",
+                right_series_table="sim__series",
             ),
         ]
     )
