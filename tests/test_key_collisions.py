@@ -10,10 +10,12 @@ derived datasets. (Pairing on keys within a layer: test_engine.)
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 import yaml
 
@@ -124,3 +126,26 @@ def test_the_right_datasets_pair(catalog: Catalog, case: str) -> None:
 def test_a_dataset_keyed_elsewhere_is_refused(catalog: Catalog, case: str) -> None:
     with pytest.raises(PlanError, match=REFUSED):
         engine.evaluate(CASES[case][1], catalog)
+
+
+def test_series_files_of_the_same_name_are_different_series_tables(
+    tmp_path: Path, units: UnitRegistry, periods: PeriodRegistry
+) -> None:
+    """A catalog file's series tables default to their files' paths, so `a/series.parquet`
+    and `b/series.parquet` are two series tables, not one."""
+    keys = pa.table({"series_key": ["1"]})
+    values = pa.table(
+        {"series_key": ["1"], "value_time": [datetime(2026, 1, 1, tzinfo=UTC)], "value": [1.0]}
+    )
+    for folder in ("a", "b"):
+        (tmp_path / folder).mkdir()
+        pq.write_table(keys, tmp_path / folder / "series.parquet")
+        pq.write_table(values, tmp_path / folder / "values.parquet")
+    entry = {"role": "observed", "variable": "streamflow", "unit": "m3/s", "statistic": "inst"}
+    datasets = {
+        f: {**entry, "file": f"{f}/values.parquet", "series_file": f"{f}/series.parquet"}
+        for f in ("a", "b")
+    }
+    (tmp_path / "datasets.yaml").write_text(yaml.safe_dump({"datasets": datasets}))
+    loaded = Catalog.from_yaml(tmp_path / "datasets.yaml", units, periods)
+    assert [loaded[f].series_table for f in ("a", "b")] == ["a/series", "b/series"]

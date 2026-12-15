@@ -569,8 +569,8 @@ def test_pairing_on_keys_stays_within_a_layer(hydro: Catalog) -> None:
     assert unlayered(obs.series_table) == 3
     with pytest.warns(UserWarning, match="share none"):
         assert unlayered("nwm31__series") == 0
-    with pytest.warns(UserWarning, match="share none"):
-        assert unlayered(None) == 0
+    with pytest.raises(PlanError, match="names neither"):
+        unlayered(None)
     # Planned before reading the series rows: the datasets' layers.
     unread = located.slice(0, 0).append_column("location_layer", pa.array([], pa.string()))
     catalog = Catalog(

@@ -152,9 +152,9 @@ class Catalog:
 
         Each entry under ``datasets`` gives ``role``, ``file`` and, as applicable,
         ``series_file``, ``variable``, ``unit``, ``statistic``, ``period``, ``kind``,
-        ``series_table`` (default: the series file's name), ``location_layer``,
-        ``left_series_table`` and ``right_series_table``. An optional ``variables`` maps a
-        variable to its canonical unit. Other keys are ignored.
+        ``series_table`` (default: the series file's path, without its extension),
+        ``location_layer``, ``left_series_table`` and ``right_series_table``. An optional
+        ``variables`` maps a variable to its canonical unit. Other keys are ignored.
         """
         path = Path(path)
         meta = yaml.safe_load(path.read_text())
@@ -174,7 +174,7 @@ class Catalog:
                     period=entry.get("period"),
                     kind=entry.get("kind"),
                     series_table=entry.get("series_table")
-                    or (Path(series_file).stem if series_file else None),
+                    or (Path(series_file).with_suffix("").as_posix() if series_file else None),
                     location_layer=entry.get("location_layer"),
                     left_series_table=entry.get("left_series_table"),
                     right_series_table=entry.get("right_series_table"),

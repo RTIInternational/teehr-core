@@ -221,6 +221,12 @@ def build_plan(spec: EvaluationSpec, catalog: Catalog) -> Plan:
         relation = _bound(relation, observed, linked)
     warnings = []
     if spec.pair.on_attribute in ("series_key", "location_key"):
+        for d in (observed, *linked):
+            if None in _scopes(d):
+                raise PlanError(
+                    f"{d.name!r}: keys pair only within a location layer or series table, "
+                    "and it names neither for some series"
+                )
         warnings = [w for d in linked if (w := _layer_warning(observed, d))]
 
     aux = {
@@ -537,7 +543,7 @@ def _layer_warning(observed: Dataset, ds: Dataset) -> str | None:
         return None
 
     def names(scopes: set[str | None]) -> str:
-        return ", ".join(sorted(scope or "none named" for scope in scopes))
+        return ", ".join(sorted(scope for scope in scopes if scope))
 
     return (
         f"{ds.name!r} pairs with no {observed.name!r} series: keys pair only within a "

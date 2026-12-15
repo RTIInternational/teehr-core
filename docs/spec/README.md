@@ -97,7 +97,7 @@ Climatologies are derived datasets, built over the whole record and refreshed mo
 ### `pair`
 Give exactly one of:
 - `relation`: an auxiliary `crosswalk` dataset; `left_key` is the primary series, `right_key` the secondary series. It must link the primary input's series table to every secondary's (a persistence or blend input's: its `like` forecast's), either way round: a crosswalk for another series table (say NWM 3.0 for a 3.1 forecast) is refused, since the keys alone can't tell them apart. Public crosswalks are named `public.<name>`; a project can upload its own (`teehr uploads add links.csv --kind crosswalk --left ... --right ...`; `verirace uploads add links.csv --kind crosswalk`).
-- `on_attribute`: a series attribute (from the series tables) both sides share (e.g. `zone`). Pairing on `series_key` or `location_key` pairs only within a location layer (each series' own, else its dataset's), since a key is unique only within its layer; validation warns when two inputs share no layer.
+- `on_attribute`: a series attribute (from the series tables) both sides share (e.g. `zone`). Pairing on `series_key` or `location_key` pairs only within a location layer (each series' own, else its dataset's; with neither, its series table), since a key is unique only within one: a dataset that names neither is refused, and validation warns when two inputs share none.
 
 `common_sample: true` scores every predicted input on the same sample. After fields and the filter, it keeps only observations (observed series and value time) that every predicted input paired with. Without it, a forecast missing on hard-to-predict days looks better than one that forecast them. This is the IEA Wind recommended practice for comparing forecasts.
 
