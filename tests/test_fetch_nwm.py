@@ -87,17 +87,15 @@ def test_forecast_rows_keep_their_cycle(bucket):
     bucket["nwm.20261124/short_range/nwm.t00z.short_range.reservoir.f001.conus.nc"] = b"x"
     found = nwm.files("short_range", DAY, DAY + timedelta(hours=1))
     assert [f.name.split(".")[-3] for f in found] == ["f001", "f002"]  # the 00z cycle only
-    rows = [
-        r for t in nwm.read_points(found, ["nwm31-101", 202, "303", "404"]) for r in t.to_pylist()
-    ]
+    rows = [r for t in nwm.read_points(found, ["101", 202, "303", "404"]) for r in t.to_pylist()]
     assert rows == [
-        {"series_key": "nwm31-101", "reference_time": DAY, "value_time": DAY + timedelta(hours=1),
+        {"series_key": "101", "reference_time": DAY, "value_time": DAY + timedelta(hours=1),
          "value": 1.5},
-        {"series_key": "nwm31-303", "reference_time": DAY, "value_time": DAY + timedelta(hours=1),
+        {"series_key": "303", "reference_time": DAY, "value_time": DAY + timedelta(hours=1),
          "value": 3.25},
-        {"series_key": "nwm31-101", "reference_time": DAY, "value_time": DAY + timedelta(hours=2),
+        {"series_key": "101", "reference_time": DAY, "value_time": DAY + timedelta(hours=2),
          "value": 1.5},
-        {"series_key": "nwm31-303", "reference_time": DAY, "value_time": DAY + timedelta(hours=2),
+        {"series_key": "303", "reference_time": DAY, "value_time": DAY + timedelta(hours=2),
          "value": 6.5},
     ]  # fmt: skip
 
@@ -146,7 +144,7 @@ def test_missing_files_are_skipped_and_versions_checked(bucket):
     early = f"nwm.{start:%Y%m%d}/short_range/nwm.t00z.short_range.channel_rt.f001.conus.nc"
     bucket[early] = channel_rt(start + timedelta(hours=1), [1.0, 2.0, 3.0], version="v3.0")
     (table,) = nwm.read_points(nwm.files("short_range", start, start + timedelta(hours=1)), [101])
-    assert table["series_key"].to_pylist() == ["nwm31-101"]
+    assert table["series_key"].to_pylist() == ["101"]
 
 
 def test_times_must_be_utc():

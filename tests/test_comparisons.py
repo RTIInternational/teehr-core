@@ -46,7 +46,7 @@ def _catalog(gappy_every: int = 5) -> tuple[Catalog, dict[datetime, float]]:
     meta = {"variable": "load", "unit": "MW", "statistic": "mean", "period": "hour_starting"}
     observed = Dataset(
         "load", "observed", _series(["zone-a"] * len(times), times, list(obs.values())),
-        series=series, **meta,
+        series=series, series_table="load__series", **meta,
     )  # fmt: skip
     clim = pa.table(
         {
@@ -57,8 +57,9 @@ def _catalog(gappy_every: int = 5) -> tuple[Catalog, dict[datetime, float]]:
         }
     )
     climatology = Dataset(
-        "load_clim", "auxiliary", clim, variable="load", unit="MW", kind="climatology"
-    )
+        "load_clim", "auxiliary", clim, variable="load", unit="MW", kind="climatology",
+        series_table="load__series",
+    )  # fmt: skip
 
     def forecast(name: str, factor: float, skip: int | None) -> Dataset:
         keys, refs, vts, vals = [], [], [], []

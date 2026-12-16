@@ -3,9 +3,9 @@
 The DataStream runs NextGen models over the v2.2 hydrofabric on NWM forcing and writes
 t-route's output per cycle and VPU (``troute_output_<YYYYMMDDHHMM>.parquet``) under
 ``outputs/<model>/v2.2_hydrofabric/ngen.YYYYMMDD/<configuration>/HH/[<member>/]VPU_xx/``.
-Rows are ``series_key`` (``nrds22-<feature_id>``), ``reference_time`` (the cycle: the day
-and ``HH`` in the path), ``value_time`` (the file's ``time``, UTC) and ``value`` (its
-``flow``) in m3/s (:data:`UNIT`).
+Rows are ``series_key`` (the reach's feature id, e.g. ``1234``), ``reference_time`` (the
+cycle: the day and ``HH`` in the path), ``value_time`` (the file's ``time``, UTC) and ``value``
+(its ``flow``) in m3/s (:data:`UNIT`).
 
 As the legacy ingest did:
 
@@ -21,7 +21,7 @@ missing (null or NaN) are dropped.
     from teehr_core.fetch import nrds
 
     found = nrds.files("cfe_nom", "short_range", start, end)
-    for batch in nrds.read_points(found, ["nrds22-1234", "nrds22-5678"]):
+    for batch in nrds.read_points(found, ["1234", "5678"]):
         ...
 """
 
@@ -49,9 +49,8 @@ logger = logging.getLogger(__name__)
 
 BUCKET = "ciroh-community-ngen-datastream"
 URL = f"https://{BUCKET}.s3.amazonaws.com"
-#: The hydrofabric the runs are on, and the series keys' prefix (legacy's location ids).
+#: The hydrofabric the runs are on.
 HYDROFABRIC = "v2.2_hydrofabric"
-PREFIX = "nrds22"
 #: The unit of ``value``.
 UNIT = "m3/s"
 #: The models legacy ingested (their directories in the bucket).
@@ -168,11 +167,6 @@ def files(model: str, configuration: str, start: datetime, end: datetime) -> lis
     return sorted(found, key=lambda f: (f.reference_time, f.key))
 
 
-def reach_id(key: str | int) -> int:
-    """``nrds22-1234``, ``1234`` or 1234 -> 1234."""
-    return int(str(key).rsplit("-", 1)[-1])
-
-
 def _read(f: File, wanted: pa.Array) -> pa.Table | None:
     """One file's rows for the ``wanted`` feature ids; None if it has none or is gone."""
     try:
@@ -200,9 +194,8 @@ def rows(f: File, body: bytes, wanted: pa.Array) -> pa.Table | None:
     if not table.num_rows:
         return None
     n = table.num_rows
-    keys = pc.binary_join_element_wise(f"{PREFIX}-", table["feature_id"].cast(pa.string()), "")
     return pa.table({
-        "series_key": keys,
+        "series_key": table["feature_id"].cast(pa.string()),
         "reference_time": pa.array([f.reference_time] * n, pa.timestamp("us", "UTC")),
         "value_time": table["time"].cast(pa.timestamp("us")).cast(pa.timestamp("us", "UTC")),
         "value": table["flow"].cast(pa.float64()),
@@ -222,7 +215,7 @@ def read_points(
     found : Iterable[File]
         From :func:`files`.
     reaches : Iterable[str or int]
-        Feature ids (``1234``) or series keys (``nrds22-1234``).
+        Feature ids (``1234``, or 1234), as series keys are.
     workers : int, default 16
         Files fetched at once.
     batch_files : int, default 100
@@ -235,10 +228,10 @@ def read_points(
 
     Examples
     --------
-    >>> for batch in read_points(found, ["nrds22-1234"]):
+    >>> for batch in read_points(found, ["1234"]):
     ...     print(batch.num_rows)
     """
-    ids = pa.array(np.unique(np.array([reach_id(r) for r in reaches], dtype=np.int64)))
+    ids = pa.array(np.unique(np.array([int(r) for r in reaches], dtype=np.int64)))
     ordered = list(found)
     if not len(ids) or not ordered:
         return

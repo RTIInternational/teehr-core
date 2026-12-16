@@ -1,6 +1,6 @@
 """NWM operational streamflow at reaches (``channel_rt``), from NOAA's public GCS bucket.
 
-Rows are ``series_key`` (``<version>-<feature_id>``, e.g. ``nwm31-4512772``), ``value_time``
+Rows are ``series_key`` (the reach's feature id, e.g. ``4512772``), ``value_time``
 (UTC) and ``value`` in m3/s (:data:`UNIT`), plus, for a forecast, ``reference_time`` (the
 cycle: the day and ``tHHz`` in the file's path) and, for an ensemble member, ``member``.
 
@@ -210,7 +210,7 @@ def _read(f: File, wanted: np.ndarray, version: str) -> pa.Table | None:
     value_time = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(minutes=minutes)
     n = len(keys)
     columns: dict[str, pa.Array] = {
-        "series_key": pa.array([f"{version}-{k}" for k in keys.tolist()], pa.string()),
+        "series_key": pa.array([str(k) for k in keys.tolist()], pa.string()),
     }
     if not f.analysis:
         columns["reference_time"] = pa.array([f.reference_time] * n, pa.timestamp("us", "UTC"))
@@ -223,11 +223,6 @@ def _read(f: File, wanted: np.ndarray, version: str) -> pa.Table | None:
     return pa.table(columns)
 
 
-def reach_id(key: str | int) -> int:
-    """``nwm31-4512772``, ``4512772`` or 4512772 -> 4512772."""
-    return int(str(key).rsplit("-", 1)[-1])
-
-
 def read_points(
     found: Iterable[File],
     reaches: Iterable[str | int],
@@ -237,12 +232,12 @@ def read_points(
 ) -> Iterator[pa.Table]:
     """Read the reaches' values from the files, ``batch_files`` files per table.
 
-    ``reaches`` are feature ids (``4512772``) or series keys (``nwm31-4512772``). Files are
+    ``reaches`` are feature ids (``4512772``, or 4512772), as series keys are. Files are
     fetched ``workers`` at a time; a file that is gone (404) is skipped with a warning.
     Tables come in the files' order (cycle, then time); a batch's files are held until the
     batch is done.
     """
-    ids = np.unique(np.array([reach_id(r) for r in reaches], dtype=np.int64))
+    ids = np.unique(np.array([int(r) for r in reaches], dtype=np.int64))
     ordered = list(found)
     if not len(ids) or not ordered:
         return

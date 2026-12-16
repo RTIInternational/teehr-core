@@ -189,16 +189,18 @@ def test_persistence_for_one_long_series_is_fast(units: UnitRegistry) -> None:
             "value": np.ones(ref.size),
         }
     )
-    unit = "[cft_i]/s"
+    meta: dict[str, Any] = {"variable": "streamflow", "unit": "[cft_i]/s", "statistic": "inst"}
     catalog = Catalog(
         [
-            Dataset("obs", "observed", obs, variable="streamflow", unit=unit, statistic="inst"),
-            Dataset("fc", "forecast", fcst, variable="streamflow", unit=unit, statistic="inst"),
+            Dataset("obs", "observed", obs, series_table="obs__series", **meta),
+            Dataset("fc", "forecast", fcst, series_table="fc__series", **meta),
             Dataset(
                 "xw",
                 "auxiliary",
                 pa.table({"left_key": ["g"], "right_key": ["r"]}),
                 kind="crosswalk",
+                left_series_table="obs__series",
+                right_series_table="fc__series",
             ),
         ],
         units,

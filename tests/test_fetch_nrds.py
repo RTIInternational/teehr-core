@@ -89,12 +89,12 @@ def test_rows_at_the_reaches_keep_the_files_times(bucket):
     bucket[short(0)] = troute(first, [[1.5, 2.5], [None, 3.5], [float("nan"), 4.0]])
     bucket[short(0, "VPU_02")] = troute(first, [[9.0, 9.0]], ids=(404,))
     found = nrds.files("cfe_nom", "short_range", DAY, DAY)
-    rows = pa.concat_tables(nrds.read_points(found, ["nrds22-101", "nrds22-303", 404, 999]))
+    rows = pa.concat_tables(nrds.read_points(found, ["101", "303", 404, 999]))
     got = sorted((r["series_key"], r["value_time"], r["value"]) for r in rows.to_pylist())
     assert got == [
-        ("nrds22-101", first, 1.5), ("nrds22-101", first + timedelta(hours=1), 2.5),
-        ("nrds22-303", first + timedelta(hours=1), 4.0),
-        ("nrds22-404", first, 9.0), ("nrds22-404", first + timedelta(hours=1), 9.0),
+        ("101", first, 1.5), ("101", first + timedelta(hours=1), 2.5),
+        ("303", first + timedelta(hours=1), 4.0),
+        ("404", first, 9.0), ("404", first + timedelta(hours=1), 9.0),
     ]  # fmt: skip
     assert set(rows["reference_time"].to_pylist()) == {DAY}
 

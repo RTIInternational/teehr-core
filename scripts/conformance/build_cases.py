@@ -109,12 +109,26 @@ def _small_inputs(sim_unit: str = "m3/s", scale: float = 1.0) -> dict[str, Any]:
     sim = [(k, h, None if v is None else v * scale) for k, h, v in SIM]
     common = {"variable": "streamflow", "statistic": "inst"}
     return {
-        "obs": {"role": "observed", "unit": "m3/s", "table": _series(OBS), **common},
-        "sim": {"role": "simulated", "unit": sim_unit, "table": _series(sim), **common},
+        "obs": {
+            "role": "observed",
+            "unit": "m3/s",
+            "table": _series(OBS),
+            "series_table": "obs__series",
+            **common,
+        },
+        "sim": {
+            "role": "simulated",
+            "unit": sim_unit,
+            "table": _series(sim),
+            "series_table": "sim__series",
+            **common,
+        },
         "xw": {
             "role": "auxiliary",
             "kind": "crosswalk",
             "table": pa.table({"left_key": KEYS, "right_key": KEYS}),
+            "left_series_table": "obs__series",
+            "right_series_table": "sim__series",
         },
     }
 

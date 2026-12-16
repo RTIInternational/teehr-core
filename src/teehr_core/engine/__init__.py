@@ -11,13 +11,14 @@ Examples
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from teehr_core.engine.catalog import Catalog, Dataset
 from teehr_core.engine.duckdb_backend import DuckDBBackend, EvaluationResult
-from teehr_core.engine.plan import Plan, PlanError, build_plan
+from teehr_core.engine.plan import Plan, PlanError, build_plan, key_scope, relation_direction
 from teehr_core.model.contract import ContractError
 from teehr_core.model.periods import PeriodRegistry
 from teehr_core.model.units import UnitRegistry
@@ -33,6 +34,8 @@ __all__ = [
     "PlanError",
     "build_plan",
     "evaluate",
+    "key_scope",
+    "relation_direction",
 ]
 
 
@@ -63,4 +66,7 @@ def evaluate(
     """
     parsed = load_spec(spec)
     cat = catalog if isinstance(catalog, Catalog) else Catalog.from_yaml(catalog, units, periods)
-    return DuckDBBackend().execute(build_plan(parsed, cat))
+    plan = build_plan(parsed, cat)
+    for warning in plan.warnings:
+        warnings.warn(warning, stacklevel=2)
+    return DuckDBBackend().execute(plan)

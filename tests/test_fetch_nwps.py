@@ -28,7 +28,7 @@ def test_a_six_hour_forecast_starts_one_step_before_its_first_value():
     got = nwps.to_forecast("ANAW1", payload(
         ("2026-11-27T18:00:00Z", 13.5), ("2026-11-28T00:00:00Z", 13.6),
         ("2026-11-28T06:00:00Z", 13.9)))  # fmt: skip
-    assert got.series_key == "nwpsrfc-anaw1"
+    assert got.series_key == "anaw1"
     assert got.reference_time == at("2026-11-27T12:00:00Z")
     assert got.step == timedelta(hours=6) and nwps.resolution(got.step) == "PT6H"
     rows = got.rows.to_pylist()
@@ -88,8 +88,8 @@ def test_no_flow_forecast(response):
 
 
 def test_keys_and_lids():
-    assert nwps.series_key("anaW1") == "nwpsrfc-anaw1"
-    assert nwps.lid_of("nwpsrfc-anaw1") == nwps.lid_of("anaw1") == "ANAW1"
+    assert nwps.series_key("anaW1") == "anaw1"
+    assert nwps.lid_of("anaw1") == nwps.lid_of("ANAW1") == "ANAW1"
     assert nwps.resolution(timedelta(minutes=15)) == "PT15M"
 
 
@@ -112,8 +112,8 @@ def test_forecasts_report_each_gauges_outcome(monkeypatch):
         return Response(json.dumps(bodies.get(lid, payload(name="Stage"))).encode())
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    got = dict(nwps.forecasts(["nwpsrfc-good1", "GONE1", "DOWN1", "STAGE1"], workers=2))
-    assert isinstance(got["nwpsrfc-good1"], nwps.Forecast)
+    got = dict(nwps.forecasts(["good1", "GONE1", "DOWN1", "STAGE1"], workers=2))
+    assert isinstance(got["good1"], nwps.Forecast)
     assert got["GONE1"] is None and got["STAGE1"] is None
     assert isinstance(got["DOWN1"], urllib.error.HTTPError)
 

@@ -19,6 +19,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from teehr_core.durations import format_hours_label, parse_duration
+from teehr_core.engine.catalog import Dataset
 from teehr_core.engine.connect import (
     S3Config,
     arrow_reader,
@@ -28,7 +29,7 @@ from teehr_core.engine.connect import (
     storage_access,
 )
 from teehr_core.engine.memory import RUN_SHARE, default_memory_limit
-from teehr_core.engine.plan import Plan, PlanError, PlannedInput, SidePeriods
+from teehr_core.engine.plan import Plan, PlanError, PlannedInput, SidePeriods, key_scope
 from teehr_core.engine.sandbox import restrict
 from teehr_core.metrics.bootstrap import BootstrapSettings, bootstrap_intervals, state_intervals
 from teehr_core.metrics.registry import (
@@ -929,9 +930,8 @@ class DuckDBBackend:
             joins.append("JOIN xwalk x ON x.right_key = p.series_key")
             obs_key = "x.left_key"
         else:
-            attr = q(plan.on_attribute or "")
             joins.append(f"JOIN pred_series_{i} ps ON ps.series_key = p.series_key")
-            joins.append(f"JOIN obs_series os ON os.{attr} = ps.{attr}")
+            joins.append(f"JOIN obs_series os ON {_on_attribute(plan, p.dataset, 'ps')}")
             obs_key = "os.series_key"
         # Values pair when their windows are equal (ADR-0009). With one and the same
         # instant or duration period on both sides that's equal value times, a join on
@@ -988,10 +988,9 @@ class DuckDBBackend:
             if p.like.series is None or plan.observed.series is None:
                 raise PlanError(f"{p.dataset.name!r} needs series catalogs to pair on attributes")
             register(con, f"like_series_{i}", p.like.series)
-            attr = q(plan.on_attribute or "")
             link = (
                 f"JOIN like_series_{i} ls ON ls.series_key = l.series_key "
-                f"JOIN obs_series os ON os.{attr} = ls.{attr}"
+                f"JOIN obs_series os ON {_on_attribute(plan, p.like, 'ls')}"
             )
             obs_key = "os.series_key"
         age = ""
@@ -1951,6 +1950,28 @@ def _add_skill(table: pa.Table, stage: Stage) -> pa.Table:
                 out.append(1.0 - v / ref if skill.form == "skill" else v / ref)
         table = table.append_column(skill.column(col), pa.array(out, pa.float64()))
     return table
+
+
+def _on_attribute(plan: Plan, ds: Dataset, alias: str) -> str:
+    """Join ``obs_series os`` to ``ds``'s series (``alias``) on the pairing attribute.
+
+    Keys are source IDs, unique only within a location layer (or, with none, a series
+    table), so they pair within one.
+    """
+    attr = q(plan.on_attribute or "")
+    on = f"os.{attr} = {alias}.{attr}"
+    if plan.on_attribute in ("series_key", "location_key"):
+        on += f" AND {_scope(plan.observed, 'os')} = {_scope(ds, alias)}"
+    return on
+
+
+def _scope(ds: Dataset, alias: str) -> str:
+    """Return SQL for where each series' keys are unique: its layer, else its dataset's."""
+    scope = key_scope(ds.location_layer, ds.series_table)
+    default = lit(scope) if scope else "NULL::VARCHAR"
+    if ds.series is not None and "location_layer" in ds.series.column_names:
+        return f"coalesce({alias}.location_layer, {default})"
+    return default
 
 
 def _windowed(src: str, periods: SidePeriods, series: str) -> str:

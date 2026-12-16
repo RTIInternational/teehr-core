@@ -1,7 +1,7 @@
 """RFC streamflow forecasts at gauges, from the NWS National Water Prediction Service (NWPS) API.
 
 Each gauge's latest forecast (``/nwps/v1/gauges/<lid>/stageflow/forecast``), as rows of
-``series_key`` (``nwpsrfc-<lid>``, the lid in lower case, as legacy keyed them),
+``series_key`` (the gauge's NWS location id, lowercased: ``anaw1``),
 ``reference_time``, ``value_time`` (UTC) and ``value`` in m3/s (:data:`UNIT`).
 
 As the legacy ingest did:
@@ -48,8 +48,6 @@ UNIT = "m3/s"
 TO_M3S = {"kcfs": 1000 * 0.3048**3, "cfs": 0.3048**3}
 #: Values the API uses for "no data".
 NODATA = (-999.0, -9999.0)
-#: Prefix of the series keys (legacy's location ids).
-PREFIX = "nwpsrfc"
 #: Seconds to connect and to read a response.
 TIMEOUT = (5, 30)
 
@@ -81,14 +79,14 @@ def series_key(lid: str) -> str:
     Returns
     -------
     str
-        ``nwpsrfc-<lid>``, the lid in lower case.
+        The lid, lowercased.
 
     Examples
     --------
     >>> series_key("ANAW1")
-    'nwpsrfc-anaw1'
+    'anaw1'
     """
-    return f"{PREFIX}-{lid.lower()}"
+    return lid.lower()
 
 
 def lid_of(key: str) -> str:
@@ -96,10 +94,10 @@ def lid_of(key: str) -> str:
 
     Examples
     --------
-    >>> lid_of("nwpsrfc-anaw1")
+    >>> lid_of("anaw1")
     'ANAW1'
     """
-    return key.removeprefix(f"{PREFIX}-").upper()
+    return key.upper()
 
 
 def resolution(step: timedelta) -> str:
@@ -140,7 +138,7 @@ def to_forecast(lid: str, payload: Mapping[str, Any]) -> Forecast | None:
     ...         {"validTime": "2026-11-27T18:00:00Z", "secondary": 13.5},
     ...         {"validTime": "2026-11-28T00:00:00Z", "secondary": 13.6}]})
     >>> got.series_key, got.reference_time.isoformat(), got.step
-    ('nwpsrfc-anaw1', '2026-11-27T12:00:00+00:00', datetime.timedelta(seconds=21600))
+    ('anaw1', '2026-11-27T12:00:00+00:00', datetime.timedelta(seconds=21600))
     """
     if payload.get("secondaryName") != "Flow":
         return None
