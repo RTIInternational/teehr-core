@@ -31,6 +31,7 @@ __all__ = [
     "TIMESERIES",
     "TIMESERIES_KEY",
     "TYPED",
+    "WEIGHTS",
     "Column",
     "arrow_schema",
     "crosswalk_columns",
@@ -39,6 +40,7 @@ __all__ = [
     "layer_columns",
     "series_columns",
     "timeseries_columns",
+    "weights_columns",
 ]
 
 TABLE = "table"  # untyped: a test path, not part of the model
@@ -55,10 +57,13 @@ DERIVED = (CLIMATOLOGY, PERCENTILES, NAIVE_SCALE)
 # What a timeseries holds, per series and month (ADR-0023 in teehr-cloud-core): created with
 # each timeseries, refreshed from its changes by teehr_core.warehouse.inventory.
 INVENTORY = "inventory"
-TYPED = (TIMESERIES, SERIES, LAYER, CROSSWALK, *DERIVED, INVENTORY)
+# A layer's coverage weights on a grid: the share of each grid cell inside each polygon, for
+# mean areal values. One dataset per (grid, layer), replaced whole when rebuilt.
+WEIGHTS = "weights"
+TYPED = (TIMESERIES, SERIES, LAYER, CROSSWALK, *DERIVED, INVENTORY, WEIGHTS)
 
 BBOX = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
-LAYER_COLUMNS = frozenset({"location_key", "name", "geometry", *BBOX})
+LAYER_COLUMNS = frozenset({"location_key", "name", "geometry", *BBOX, "geometry_hash"})
 CROSSWALK_COLUMNS = frozenset({"left_key", "right_key"})
 #: A timeseries' key columns, in order (those it has).
 TIMESERIES_KEY = ("series_key", "reference_time", "value_time", "member", "quantile")
@@ -152,7 +157,8 @@ def series_columns(attributes: Iterable[Column] = ()) -> list[Column]:
 def layer_columns(attributes: Iterable[Column] = ()) -> list[Column]:
     """Return a layer's columns (layers-and-crosswalks.md).
 
-    Geometry as WKB in EPSG:4326, its bounds for file pruning, then attributes.
+    Geometry as WKB in EPSG:4326, its bounds for file pruning, its hash (to compare layer
+    revisions; :func:`teehr_core.model.geometry.geometry_hash`), then attributes.
     """
     return [
         _col("location_key", "string", True, "Unique location id"),
@@ -162,6 +168,7 @@ def layer_columns(attributes: Iterable[Column] = ()) -> list[Column]:
         _col("bbox_ymin", "float64", True, "Southmost latitude"),
         _col("bbox_xmax", "float64", True, "Eastmost longitude"),
         _col("bbox_ymax", "float64", True, "Northmost latitude"),
+        _col("geometry_hash", "string", False, "Changes only when the geometry does"),
         *attributes,
     ]
 
@@ -227,3 +234,18 @@ def inventory_columns() -> tuple[list[Column], list[str]]:
         _col("members", "int32", False, "Distinct members (overall: the most in a month)"),
     ]
     return columns, []
+
+
+def weights_columns() -> tuple[list[Column], list[str]]:
+    """Return a weights dataset's columns and key: one row per polygon and grid cell it covers.
+
+    The grid (``grid_name``) and the layer are the dataset's metadata, not columns.
+    """
+    columns = [
+        _col("location_key", "string", True, "The polygon's key in the layer"),
+        _col("row", "int64", True, "The cell's row in the grid"),
+        _col("col", "int64", True, "The cell's column in the grid"),
+        _col("fraction_covered", "float32", True, "Share of the cell inside the polygon, 0 to 1"),
+        _col("geometry_hash", "string", False, "The layer's geometry_hash when they were built"),
+    ]
+    return columns, ["location_key", "row", "col"]

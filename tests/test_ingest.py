@@ -209,6 +209,7 @@ def test_location_keys_from_the_layer(catalog):
         "name": [None, None, None],
         "geometry": [point] * 3,
         **{c: pa.array([1.0] * 3) for c in ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")},
+        "geometry_hash": pa.nulls(3, pa.string()),
         "is_active": [True, True, False],
     }, schema=catalog.load_table(("p", "gauges")).schema().as_arrow()))  # fmt: skip
     assert wh.location_keys(catalog, "p", "flow") == ["a", "b", "c"]

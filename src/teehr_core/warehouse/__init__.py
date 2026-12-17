@@ -10,6 +10,7 @@ a loaded :class:`pyiceberg.table.Table`.
 - :mod:`.write`: upserts, inserts of missing keys, merges, and files committed in one transaction.
 - :mod:`.ingest`: a producer's write into a registered timeseries (a flow, or a person's
   one-off ingest): checked, new series added, upserted; from any catalog.
+- :mod:`.outputs`: a segmented run's rows (teehr-icechunk's zonal means) committed once.
 - :mod:`.changes`: which months of a timeseries changed since a recorded state of it.
 - :mod:`.build`: building a derived dataset into its table (also needs the ``engine``
   extra; import it on its own).
@@ -36,6 +37,7 @@ from teehr_core.warehouse.layout import (
     sort_order,
     table_properties,
 )
+from teehr_core.warehouse.outputs import TimeseriesOutputs
 from teehr_core.warehouse.write import (
     PRODUCER,
     commit_files,
@@ -56,6 +58,7 @@ __all__ = [
     "Layout",
     "RefreshResult",
     "TableState",
+    "TimeseriesOutputs",
     "Written",
     "changes",
     "columns_of",

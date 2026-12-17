@@ -75,13 +75,13 @@ def columns_of(table: Table) -> list[dict[str, Any]]:
     return columns
 
 
-def check(data: pa.Table, table: Table) -> pa.Table:
-    """Return ``data`` conformed to ``table``'s columns.
+def check(data: pa.Table, table: Table, timezone: str | None = None) -> pa.Table:
+    """Return ``data`` conformed to ``table``'s columns (zone-less times read in ``timezone``).
 
     Raises :class:`DataMismatch` saying why not: wrong columns or types, a key repeated, an empty
     series key.
     """
-    typed = conform(data, columns_of(table))
+    typed = conform(data, columns_of(table), timezone)
     problems = []
     repeated = duplicate_keys(typed, key_columns(table))
     if repeated:
@@ -146,9 +146,8 @@ def _month_bounds(month: str) -> tuple[datetime, datetime]:
 def _month_filter(data: pa.Table) -> BooleanExpression:
     """Every row in the UTC months ``data``'s time column falls in.
 
-    Consecutive months are one range, and the ranges are joined as a balanced tree: a
-    chain of an ``Or`` per month overflows PyIceberg's recursive visitors (a backfill's
-    commit can span centuries).
+    Consecutive months are one range, and the ranges are joined as a balanced tree (a
+    backfill's commit can span centuries).
     """
     column = _time_column(data)
     stamps = pc.strftime(data[column], format="%Y-%m", locale="C")
@@ -159,11 +158,18 @@ def _month_filter(data: pa.Table) -> BooleanExpression:
             ranges[-1] = (ranges[-1][0], end)
         else:
             ranges.append((start, end))
-    clauses: list[BooleanExpression] = [
+    return any_of([
         And(GreaterThanOrEqual(term=column, value=start.isoformat()),
             LessThan(term=column, value=end.isoformat()))
         for start, end in ranges
-    ]  # fmt: skip
+    ])  # fmt: skip
+
+
+def any_of(clauses: list[BooleanExpression]) -> BooleanExpression:
+    """Join ``clauses`` by ``Or`` as a balanced tree.
+
+    A chain of one ``Or`` per clause overflows PyIceberg's recursive visitors.
+    """
     while len(clauses) > 1:
         pairs = [Or(a, b) for a, b in zip(clauses[::2], clauses[1::2], strict=False)]
         clauses = pairs + clauses[len(pairs) * 2 :]
