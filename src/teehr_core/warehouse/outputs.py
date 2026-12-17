@@ -1,12 +1,14 @@
-"""Mean areal values (teehr-icechunk's zonal means) into a timeseries dataset, one commit per run.
+"""A run split into segments, into a timeseries dataset in one commit.
 
-For timeseries computed per location from a gridded repo by a run that teehr-icechunk splits into
-segments (worker processes and child runs); today, only mean areal values. Each segment writes its
-rows as Iceberg data files in the table's location, and the parent commits every finished
-segment's files at once (teehr-icechunk's ``SegmentOutputs``), replacing exactly the run's steps:
-a run lands whole or not at all, and running it again replaces rather than duplicates. Series keys
-are the location keys, in the dataset's location layer. Other timeseries (ingests from one
-process, in batches) use :func:`teehr_core.warehouse.ingest.write_timeseries`.
+teehr-icechunk's ``SegmentOutputs`` for v1. Each segment (in a worker process or a child run)
+writes its rows as Iceberg data files in the table's location, and the parent commits every
+finished segment's files at once, replacing exactly the run's steps (``reference_time`` for a
+forecast, else ``value_time``): a run lands whole or not at all, and running it again replaces
+rather than duplicates. Rows are checked against the dataset's own columns, so any timeseries
+dataset fits, with two assumptions: series keys are location keys (in the dataset's location
+layer), and series need no other fields. Today's only user is teehr-icechunk's zonal means (mean
+areal values). A write from one process, in batches, uses
+:func:`teehr_core.warehouse.ingest.write_timeseries`.
 
     outputs = TimeseriesOutputs(catalog, "public", "nwm30_forcing_rainrate_hf22", run_id,
                                 producer=flow_run, keys=weights_keys)

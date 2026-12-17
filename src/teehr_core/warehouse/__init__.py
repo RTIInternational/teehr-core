@@ -10,7 +10,7 @@ a loaded :class:`pyiceberg.table.Table`.
 - :mod:`.write`: upserts, inserts of missing keys, merges, and files committed in one transaction.
 - :mod:`.ingest`: a producer's write into a registered timeseries (a flow, or a person's
   one-off ingest): checked, new series added, upserted; from any catalog.
-- :mod:`.outputs`: mean areal values from a run teehr-icechunk splits into segments, committed once.
+- :mod:`.outputs`: a run split into segments (today, teehr-icechunk's zonal means), committed once.
 - :mod:`.changes`: which months of a timeseries changed since a recorded state of it.
 - :mod:`.build`: building a derived dataset into its table (also needs the ``engine``
   extra; import it on its own).
