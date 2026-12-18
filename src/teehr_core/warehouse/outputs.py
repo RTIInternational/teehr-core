@@ -139,7 +139,7 @@ class TimeseriesOutputs:
         if not self.adopted:
             return
         times = _times(list(self.adopted.values()))
-        paths = [p for s in self.adopted for p in self._files(self._adopted_dir(s))]
+        paths = self._adopted_files()
         commit = {PRODUCER: self.producer, **self.properties}
         for tried in range(COMMIT_TRIES):
             self._table = None  # fresh metadata and credentials
@@ -174,6 +174,26 @@ class TimeseriesOutputs:
 
     def _adopted_dir(self, segment: Any) -> str:
         return self.segment_dir(segment, self.attempts[segment])
+
+    def _adopted_files(self) -> list[str]:
+        """Return the adopted attempts' files.
+
+        A segment whose adopted attempt wrote nothing while another attempt did (a writer and
+        its adopter disagreeing on the attempt) is refused: committing it would delete the
+        segment's rows and add none.
+        """
+        found = self._files(f"run-{self.run_id}")
+        paths = []
+        for segment in self.adopted:
+            mine = [p for p in found if f"/{self._adopted_dir(segment)}/" in p]
+            base = self.segment_dir(segment, 0)
+            if not mine and any(f"/{base}/" in p or f"/{base}-a" in p for p in found):
+                raise DataMismatch(
+                    f"segment {segment.start}..{segment.end} was adopted as attempt "
+                    f"{self.attempts[segment]}, which wrote no files, but another attempt did"
+                )
+            paths += mine
+        return paths
 
     def _add_series(self, commit: dict[str, str]) -> int:
         table = self.table()
