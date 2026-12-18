@@ -110,6 +110,7 @@ def test_a_rewrite_keeps_every_row_sorted_and_leaves_other_partitions(table, row
 
     result = rewrite_partition(table, january, rows_per_chunk=rows_per_chunk, producer="test")
     assert result.rewritten and result.rows == 24 and result.attempts == 1
+    assert result.files == 1  # a file spans chunks: small chunks don't make small files
     assert everything(table) == before
     assert files_of(table, months_since_epoch(FEB)) == february  # untouched
     rewritten = table.scan(row_filter=january.filter).to_arrow()
@@ -123,17 +124,17 @@ def test_a_rewrite_keeps_every_row_sorted_and_leaves_other_partitions(table, row
 def test_a_write_during_a_rewrite_is_never_lost(table, monkeypatch):
     table.append(rows(["a", "b"], JAN, 4))
     january = partitions_to_rewrite(table, None)[0]
-    write = maintain.write_file
+    write = maintain.FileWriter.write
     interrupted = []
 
-    def meanwhile(t, data, name):  # another writer commits while the rewrite writes its files
+    def meanwhile(files, data):  # another writer commits while the rewrite writes its files
         if not interrupted:
             interrupted.append(True)
-            other = t.catalog.load_table(t.name())
+            other = files.table.catalog.load_table(files.table.name())
             other.append(rows(["z"], JAN, 2))
-        return write(t, data, name)
+        return write(files, data)
 
-    monkeypatch.setattr(maintain, "write_file", meanwhile)
+    monkeypatch.setattr(maintain.FileWriter, "write", meanwhile)
     monkeypatch.setattr(maintain.time, "sleep", lambda s: None)
     result = rewrite_partition(table, january)
     assert result.rewritten and result.attempts == 2  # the first commit was refused
@@ -147,8 +148,8 @@ def test_a_rewrite_that_would_lose_rows_commits_nothing(table, monkeypatch):
     january = partitions_to_rewrite(table, None)[0]
     snapshot = table.current_snapshot().snapshot_id
     monkeypatch.setattr(maintain.time, "sleep", lambda s: None)
-    monkeypatch.setattr(maintain, "write_file",
-                        lambda t, data, name: pytest.fail("no rows to write"))  # fmt: skip
+    monkeypatch.setattr(maintain.FileWriter, "write",
+                        lambda files, data: pytest.fail("no rows to write"))  # fmt: skip
     monkeypatch.setattr(maintain, "_chunks", lambda *a, **k: iter([]))  # reads nothing
     result = rewrite_partition(table, january, attempts=2)
     assert not result.rewritten and "read 0 rows" in result.why

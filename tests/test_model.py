@@ -8,11 +8,13 @@ import pytest
 
 from teehr_core.model.dataset_types import (
     COLUMN_TYPES,
+    WEIGHTS_SORT,
     arrow_schema,
     crosswalk_columns,
     layer_columns,
     series_columns,
     timeseries_columns,
+    weights_columns,
 )
 from teehr_core.model.units import (
     IDENTITY,
@@ -61,9 +63,29 @@ def test_every_type_has_an_arrow_type() -> None:
         *series_columns(),
         *layer_columns(),
         *crosswalk_columns(),
+        *weights_columns()[0],
     ]
     assert {c["type"] for c in declared} <= set(COLUMN_TYPES)
     arrow_schema([{"name": t, "type": t, "required": False} for t in COLUMN_TYPES])
+
+
+def test_layer_columns_have_an_optional_geometry_hash() -> None:
+    columns = layer_columns([{"name": "state", "type": "string", "required": False}])
+    names = [c["name"] for c in columns]
+    assert names[-2:] == ["geometry_hash", "state"]
+    assert arrow_schema(columns).field("geometry_hash").nullable
+
+
+def test_weights_columns_sort_and_no_key() -> None:
+    columns, key = weights_columns()
+    assert [c["name"] for c in columns] == [
+        "location_key", "grid_row", "grid_col", "fraction_covered", "geometry_hash",
+    ]  # fmt: skip
+    assert key == []
+    assert set(WEIGHTS_SORT) <= {c["name"] for c in columns}
+    schema = arrow_schema(columns)
+    assert schema.field("fraction_covered").type == pa.float32()
+    assert schema.field("geometry_hash").nullable
 
 
 # --- units (VeriRace's tests, on a unit table supplied as data) -------------------------
