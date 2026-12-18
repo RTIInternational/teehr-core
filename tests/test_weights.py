@@ -25,14 +25,19 @@ def _create(catalog, name, columns, key, properties, namespace="p", sort=None):
     )  # fmt: skip
 
 
-def _layer(catalog, name, hashes, namespace="p"):
-    columns = layer_columns()
-    table = _create(catalog, name, columns, ["location_key"], {"teehr.type": "layer"}, namespace)
+def _layer_rows(table, hashes):
+    """A layer's rows: ``hashes`` maps each location key to its geometry_hash."""
     n = len(hashes)
     bounds = {c: [0.0] * n for c in ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")}
     rows = {"location_key": list(hashes), "geometry": [b"\x00"] * n,
             "geometry_hash": list(hashes.values()), **bounds}  # fmt: skip
-    table.append(conform(pa.table(rows), wh.columns_of(table)))
+    return conform(pa.table(rows), wh.columns_of(table))
+
+
+def _layer(catalog, name, hashes, namespace="p"):
+    columns = layer_columns()
+    table = _create(catalog, name, columns, ["location_key"], {"teehr.type": "layer"}, namespace)
+    table.append(_layer_rows(table, hashes))
 
 
 @pytest.fixture
@@ -151,3 +156,14 @@ def test_the_store_pickles(make_catalog):
     store.read(GRID, "basins")
     copy = pickle.loads(pickle.dumps(store))
     assert copy.read(GRID, "basins").num_rows == 0
+
+
+def test_hashes_come_from_the_layer_snapshot_built_from(make_catalog):
+    layer = make_catalog().load_table(("p", "basins"))
+    built_from = layer.current_snapshot().snapshot_id
+    layer.overwrite(_layer_rows(layer, {"b1": "new"}))  # changed after the build
+    store = WeightsDatasets(make_catalog, "p", NAMES, layer_snapshot=built_from)
+    store.write(weights([("b1", 0, 0, 1.0), ("b2", 0, 1, 1.0)]))
+    assert stored(make_catalog)["geometry_hash"].to_pylist() == ["h1", "h2"]
+    summary = make_catalog().load_table(("p", "basins_weights")).current_snapshot().summary
+    assert summary["teehr.source-snapshot"] == str(built_from)

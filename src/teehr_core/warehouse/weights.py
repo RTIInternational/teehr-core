@@ -58,6 +58,8 @@ class WeightsDatasets:
     - ``catalog``: makes the catalog (a module-level function, so the store pickles).
     - ``names``: each (``grid_name``, layer) pair's weights dataset; the layer as the dataset
       records it (``teehr.layer``: its name, or ``<project>.<name>`` from another project).
+    - ``layer_snapshot``: the layer's snapshot the weights were built from, whose hashes they
+      get; None: its current one.
     - ``only_keys``: replace only these polygons' rows (a revision's changed and dropped
       polygons); None replaces every row.
     - ``properties``: the commit's lineage (e.g. the method and grid source), with ``producer``;
@@ -69,6 +71,7 @@ class WeightsDatasets:
     namespace: str
     names: Mapping[tuple[str, str], str]
     producer: str = ""
+    layer_snapshot: int | None = None
     only_keys: Sequence[str] | None = None
     properties: dict[str, str] = field(default_factory=dict)
     snapshots: dict[tuple[str, str], int | None] = field(default_factory=dict, compare=False)
@@ -102,7 +105,7 @@ class WeightsDatasets:
         layer_name = _qualified(self.namespace, layer)
         layer_table = self._load(layer_name, fresh=True)
         current = layer_table.current_snapshot()
-        snapshot = current.snapshot_id if current else None
+        snapshot = self.layer_snapshot or (current.snapshot_id if current else None)
         rows = weights.select(["location_key", *CELL_COLUMNS, "fraction_covered"])
         rows = rows.set_column(0, "location_key", pc.cast(rows["location_key"], pa.string()))
         rows = rows.rename_columns([CELL_COLUMNS.get(c, c) for c in rows.column_names])
