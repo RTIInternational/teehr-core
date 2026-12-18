@@ -32,6 +32,7 @@ __all__ = [
     "TIMESERIES_KEY",
     "TYPED",
     "WEIGHTS",
+    "WEIGHTS_SORT",
     "Column",
     "arrow_schema",
     "crosswalk_columns",
@@ -58,13 +59,16 @@ DERIVED = (CLIMATOLOGY, PERCENTILES, NAIVE_SCALE)
 # each timeseries, refreshed from its changes by teehr_core.warehouse.inventory.
 INVENTORY = "inventory"
 # A layer's coverage weights on a grid: the share of each grid cell inside each polygon, for
-# mean areal values. One dataset per (grid, layer), replaced whole when rebuilt.
+# mean areal values. One dataset per (grid, layer), replaced whole when rebuilt, or by polygon
+# (an overwrite filtered on location_key) when some polygons change.
 WEIGHTS = "weights"
 TYPED = (TIMESERIES, SERIES, LAYER, CROSSWALK, *DERIVED, INVENTORY, WEIGHTS)
 
 BBOX = ("bbox_xmin", "bbox_ymin", "bbox_xmax", "bbox_ymax")
 LAYER_COLUMNS = frozenset({"location_key", "name", "geometry", *BBOX, "geometry_hash"})
 CROSSWALK_COLUMNS = frozenset({"left_key", "right_key"})
+#: A weights dataset's sort order (it has no key).
+WEIGHTS_SORT = ("location_key", "grid_row", "grid_col")
 #: A timeseries' key columns, in order (those it has).
 TIMESERIES_KEY = ("series_key", "reference_time", "value_time", "member", "quantile")
 
@@ -237,15 +241,17 @@ def inventory_columns() -> tuple[list[Column], list[str]]:
 
 
 def weights_columns() -> tuple[list[Column], list[str]]:
-    """Return a weights dataset's columns and key: one row per polygon and grid cell it covers.
+    """Return a weights dataset's columns and key (none): a row per polygon and cell it covers.
 
-    The grid (``grid_name``) and the layer are the dataset's metadata, not columns.
+    No key, as writes replace polygons' rows whole (an upsert would keep cells a changed polygon
+    no longer covers); sorted by :data:`WEIGHTS_SORT`. The grid (``grid_name``), the layer and
+    how the weights were computed are the dataset's metadata, not columns.
     """
     columns = [
         _col("location_key", "string", True, "The polygon's key in the layer"),
-        _col("row", "int64", True, "The cell's row in the grid"),
-        _col("col", "int64", True, "The cell's column in the grid"),
+        _col("grid_row", "int64", True, "The cell's row in the grid"),
+        _col("grid_col", "int64", True, "The cell's column in the grid"),
         _col("fraction_covered", "float32", True, "Share of the cell inside the polygon, 0 to 1"),
         _col("geometry_hash", "string", False, "The layer's geometry_hash when they were built"),
     ]
-    return columns, ["location_key", "row", "col"]
+    return columns, []

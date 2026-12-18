@@ -6,7 +6,8 @@ Needs the ``iceberg`` extra (PyIceberg). Catalogs and credentials are the caller
 a loaded :class:`pyiceberg.table.Table`.
 
 - :mod:`.layout`: a table's schema, partitioning, sort order and properties from declared columns.
-- :mod:`.conform`: fitting submitted rows to a dataset's columns, or saying why not.
+- :mod:`.conform`: fitting submitted rows to a dataset's columns, or saying why not; a layer's
+  geometry checked, with its bounds and hashes (``prepare_layer``, also needs ``geometry``).
 - :mod:`.write`: upserts, inserts of missing keys, merges, and files committed in one transaction.
 - :mod:`.ingest`: a producer's write into a registered timeseries (a flow, or a person's
   one-off ingest): checked, new series added, upserted; from any catalog.
@@ -17,7 +18,13 @@ a loaded :class:`pyiceberg.table.Table`.
 """
 
 from teehr_core.warehouse.changes import Changes, TableState, changes, table_state
-from teehr_core.warehouse.conform import DataMismatch, conform, duplicate_keys, keep_unprovided
+from teehr_core.warehouse.conform import (
+    DataMismatch,
+    conform,
+    duplicate_keys,
+    keep_unprovided,
+    prepare_layer,
+)
 from teehr_core.warehouse.ingest import (
     Written,
     columns_of,
@@ -74,6 +81,7 @@ __all__ = [
     "location_keys",
     "merge",
     "partition_spec",
+    "prepare_layer",
     "refresh_inventory",
     "sort_order",
     "stage_by_month",

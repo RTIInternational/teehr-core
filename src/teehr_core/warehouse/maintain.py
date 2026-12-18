@@ -24,7 +24,6 @@ snapshots doesn't affect them.
 
 import logging
 import time
-import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -47,7 +46,7 @@ from pyiceberg.table import Table
 from pyiceberg.transforms import DayTransform, IdentityTransform, MonthTransform, YearTransform
 
 from teehr_core.warehouse.layout import LAYOUT_DEFAULTS
-from teehr_core.warehouse.write import PRODUCER, _no_retries, commit_files, write_file
+from teehr_core.warehouse.write import PRODUCER, FileWriter, _no_retries, commit_files
 
 log = logging.getLogger(__name__)
 
@@ -302,11 +301,12 @@ def rewrite_partition(
     """Rewrite one partition whole, in the table's sort order, at its target sizes.
 
     The partition is read at one snapshot, a range of its leading sort column at a time (so
-    memory holds about ``rows_per_chunk`` rows), each range sorted and written as files of about
-    the table's target file size. Then one commit replaces the partition with those files. The
-    commit fails if anything committed since the snapshot read, and nothing is committed unless
-    the rows written equal the rows read. On a conflict the written files are deleted and the
-    partition is read again, up to ``attempts`` times.
+    memory holds about ``rows_per_chunk`` rows), and each range sorted and written in order into
+    files of about the table's target file size: a file spans ranges, so compressible tables
+    don't get files capped at ``rows_per_chunk`` rows. Then one commit replaces the partition with
+    those files. The commit fails if anything committed since the snapshot read, and nothing is
+    committed unless the rows written equal the rows read. On a conflict the written files are
+    deleted and the partition is read again, up to ``attempts`` times.
 
     Parameters
     ----------
@@ -359,14 +359,14 @@ def rewrite_partition(
                 if sort
                 else iter([partition.filter])
             )
-            for chunk_filter in ranges:
-                data = table.scan(row_filter=chunk_filter, snapshot_id=snapshot_id).to_arrow()
-                if sort:
-                    data = data.sort_by([(c, "ascending") for c in sort])
-                for start in range(0, data.num_rows, rows_per_file):
-                    part = data.slice(start, rows_per_file)
-                    written.append(write_file(table, part, f"{uuid.uuid4()}.parquet"))
-                    rows += part.num_rows
+            with FileWriter(table, rows_per_file) as files:
+                written = files.paths
+                for chunk_filter in ranges:
+                    data = table.scan(row_filter=chunk_filter, snapshot_id=snapshot_id).to_arrow()
+                    if sort:
+                        data = data.sort_by([(c, "ascending") for c in sort])
+                    files.write(data)
+                    rows += data.num_rows
             if rows != expected:
                 raise _Mismatch(f"read {rows} rows, the partition holds {expected}")
             once = _no_retries(table)

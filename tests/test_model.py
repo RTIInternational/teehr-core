@@ -8,6 +8,7 @@ import pytest
 
 from teehr_core.model.dataset_types import (
     COLUMN_TYPES,
+    WEIGHTS_SORT,
     arrow_schema,
     crosswalk_columns,
     layer_columns,
@@ -75,12 +76,13 @@ def test_layer_columns_have_an_optional_geometry_hash() -> None:
     assert arrow_schema(columns).field("geometry_hash").nullable
 
 
-def test_weights_columns_and_key() -> None:
+def test_weights_columns_sort_and_no_key() -> None:
     columns, key = weights_columns()
     assert [c["name"] for c in columns] == [
-        "location_key", "row", "col", "fraction_covered", "geometry_hash",
+        "location_key", "grid_row", "grid_col", "fraction_covered", "geometry_hash",
     ]  # fmt: skip
-    assert key == ["location_key", "row", "col"]
+    assert key == []
+    assert set(WEIGHTS_SORT) <= {c["name"] for c in columns}
     schema = arrow_schema(columns)
     assert schema.field("fraction_covered").type == pa.float32()
     assert schema.field("geometry_hash").nullable

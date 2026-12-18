@@ -2,7 +2,8 @@
 
 A layer stores each polygon's hash in ``geometry_hash`` and a weights dataset the hash its
 weights were built from, so comparing a layer revision is a join on key and hash. Every
-writer hashes the same way, here. Needs shapely (the ``geometry`` extra).
+writer hashes the same way, here (layer writers through
+:func:`teehr_core.warehouse.prepare_layer`). Needs shapely (the ``geometry`` extra).
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ import pyarrow as pa
 
 __all__ = ["GEOMETRY_HASH_METHOD", "PRECISION", "geometry_hash"]
 
-#: The recipe's version, kept in a layer's table properties (``teehr.geometry_hash_method``).
+#: The recipe's version, kept in layers' and weights datasets' table properties
+#: (``teehr.geometry_hash_method``).
 #: A new version changes every hash, so revisions across it compare as all changed.
 GEOMETRY_HASH_METHOD = "1"
 
