@@ -12,6 +12,8 @@ a loaded :class:`pyiceberg.table.Table`.
 - :mod:`.ingest`: a producer's write into a registered timeseries (a flow, or a person's
   one-off ingest): checked, new series added, upserted; from any catalog.
 - :mod:`.outputs`: a run split into segments (today, teehr-icechunk's zonal means), committed once.
+- :mod:`.weights`: a layer's coverage weights on a grid in its weights dataset (teehr-icechunk's
+  weights store for v1).
 - :mod:`.changes`: which months of a timeseries changed since a recorded state of it.
 - :mod:`.build`: building a derived dataset into its table (also needs the ``engine``
   extra; import it on its own).
@@ -45,6 +47,7 @@ from teehr_core.warehouse.layout import (
     table_properties,
 )
 from teehr_core.warehouse.outputs import TimeseriesOutputs
+from teehr_core.warehouse.weights import WeightsDatasets
 from teehr_core.warehouse.write import (
     PRODUCER,
     commit_files,
@@ -66,6 +69,7 @@ __all__ = [
     "RefreshResult",
     "TableState",
     "TimeseriesOutputs",
+    "WeightsDatasets",
     "Written",
     "changes",
     "columns_of",
