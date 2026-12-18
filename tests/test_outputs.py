@@ -186,6 +186,32 @@ def test_segments_written_elsewhere_are_committed_by_the_parent(make_catalog):
     assert stored(make_catalog).num_rows == 4
 
 
+def test_only_the_adopted_attempt_of_a_segment_is_committed(make_catalog):
+    """A queue gave the segment to a second pod while the first was still writing it: the
+    first's late files are neither committed nor kept."""
+    times = hours(T0, 2)
+    seg = Segment(times[0], times[-1])
+    parent = outputs_for(make_catalog, keys=["a"])
+    stale = outputs_for(make_catalog, keys=["a"], run_id=parent.run_id, attempt=1)
+    second = outputs_for(make_catalog, keys=["a"], run_id=parent.run_id, attempt=2)
+    stale.start(seg)
+    second.start(seg)
+    second.add(seg, 0, block(["a"], times, 2.0))
+    stale.add(seg, 0, block(["a"], times, 9.0))  # after the second attempt started
+    parent.adopt(seg, times, attempt=2)
+    parent.commit()
+    parent.discard()
+    assert stored(make_catalog)["value"].to_pylist() == [2.0, 2.0]
+    assert not [p for p in run_files(make_catalog, parent.run_id) if "-a1/" in p]
+
+
+def test_attempt_zero_keeps_one_folder_per_segment(make_catalog):
+    seg = Segment(T0, T0 + timedelta(hours=1))
+    o = outputs_for(make_catalog, run_id="r")
+    assert o.segment_dir(seg) == "run-r/segment-2026010100-2026010101"
+    assert o.segment_dir(seg, 3) == "run-r/segment-2026010100-2026010101-a3"
+
+
 def test_a_polygon_that_left_the_layer_leaves_no_rows_in_the_run(make_catalog):
     times = hours(T0, 2)
     seg = Segment(times[0], times[-1])
