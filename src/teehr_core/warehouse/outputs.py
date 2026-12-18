@@ -56,6 +56,10 @@ class TimeseriesOutputs:
     - ``catalog``: makes the catalog; it must pickle (a module-level function), as worker
       processes and child runs load the table themselves.
     - ``run_id``: names the run's files; a child run is given the parent's.
+    - ``attempt``: this writer's attempt at its segments, when a queue hands segments out
+      and may hand one to another pod (whose earlier attempt may still be writing): each
+      attempt writes to its own folder, and the parent commits the adopted attempt's only.
+      0 (one folder per segment) when nothing else can be writing it.
     - ``keys``: the location keys the run computes, added as series at the commit.
     - ``only_keys``: replace only ``keys``' rows in the run's steps (a recompute of some
       polygons); by default every series' rows there are replaced, so a polygon that left the
@@ -74,13 +78,15 @@ class TimeseriesOutputs:
     keys: Sequence[str] = ()
     only_keys: bool = False
     properties: dict[str, str] = field(default_factory=dict)
+    attempt: int = 0
     adopted: dict[Any, Any] = field(default_factory=dict, repr=False, compare=False)
+    attempts: dict[Any, int] = field(default_factory=dict, repr=False, compare=False)
     written: Written | None = field(default=None, repr=False, compare=False)
     _table: Table | None = field(default=None, repr=False, compare=False)
     _loaded: float = field(default=0.0, repr=False, compare=False)
 
     def __getstate__(self) -> dict[str, Any]:
-        return {**self.__dict__, "adopted": {}, "_table": None, "_loaded": 0.0}
+        return {**self.__dict__, "adopted": {}, "attempts": {}, "_table": None, "_loaded": 0.0}
 
     def table(self) -> Table:
         """Return the dataset, loaded again once its storage credentials may have expired."""
@@ -91,12 +97,17 @@ class TimeseriesOutputs:
                 raise DataMismatch(f"{self.namespace}.{self.name} isn't a timeseries dataset")
         return self._table
 
-    def segment_dir(self, segment: Any) -> str:
-        """Where a segment's files go, under the run's folder in the table's data."""
-        return f"run-{self.run_id}/segment-{segment.start:%Y%m%d%H}-{segment.end:%Y%m%d%H}"
+    def segment_dir(self, segment: Any, attempt: int | None = None) -> str:
+        """Return where an attempt's files of a segment go, under the run's folder.
+
+        The attempt is this writer's unless given; attempt 0 has no suffix.
+        """
+        folder = f"run-{self.run_id}/segment-{segment.start:%Y%m%d%H}-{segment.end:%Y%m%d%H}"
+        attempt = self.attempt if attempt is None else attempt
+        return f"{folder}-a{attempt}" if attempt else folder
 
     def start(self, segment: Any) -> None:
-        """Begin a segment, deleting an earlier attempt's files."""
+        """Begin a segment, deleting this attempt's earlier files (a retry in place)."""
         for path in self._files(self.segment_dir(segment)):
             self.table().io.delete(path)
 
@@ -115,18 +126,22 @@ class TimeseriesOutputs:
             name = f"{self.segment_dir(segment)}/part-{part:05d}-{month}.parquet"
             write_file(target, typed.filter(pc.equal(stamps, month)), name)
 
-    def adopt(self, segment: Any, steps: Any) -> None:
-        """Take a finished segment's files, holding ``steps``, into the commit."""
+    def adopt(self, segment: Any, steps: Any, attempt: int | None = None) -> None:
+        """Take a finished segment's files, holding ``steps``, into the commit.
+
+        The files are those of ``attempt``, the one that finished it (this writer's unless given).
+        """
         self.adopted[segment] = steps
+        self.attempts[segment] = self.attempt if attempt is None else attempt
 
     def commit(self) -> None:
         """Add the series, then replace the run's steps with the adopted files in one commit."""
         if not self.adopted:
             return
         times = _times(list(self.adopted.values()))
-        paths = [p for s in self.adopted for p in self._files(self.segment_dir(s))]
+        paths = self._adopted_files()
         commit = {PRODUCER: self.producer, **self.properties}
-        for attempt in range(COMMIT_TRIES):
+        for tried in range(COMMIT_TRIES):
             self._table = None  # fresh metadata and credentials
             table = self.table()
             where = _steps_filter(_time_column(table), times)
@@ -137,7 +152,7 @@ class TimeseriesOutputs:
                 snapshot = commit_files(table, paths, where, commit)
                 break
             except CommitFailedException:
-                if attempt == COMMIT_TRIES - 1:
+                if tried == COMMIT_TRIES - 1:
                     raise
         current = table.current_snapshot()
         summary = current.summary if current is not None else None
@@ -151,11 +166,34 @@ class TimeseriesOutputs:
         )
 
     def discard(self) -> None:
-        """Delete the run's files that weren't committed."""
-        keep = {self.segment_dir(s) for s in self.adopted} if self.written else set()
+        """Delete the run's files that weren't committed, other attempts' included."""
+        keep = {self._adopted_dir(s) for s in self.adopted} if self.written else set()
         for path in self._files(f"run-{self.run_id}"):
             if not any(f"/{d}/" in path for d in keep):
                 self.table().io.delete(path)
+
+    def _adopted_dir(self, segment: Any) -> str:
+        return self.segment_dir(segment, self.attempts[segment])
+
+    def _adopted_files(self) -> list[str]:
+        """Return the adopted attempts' files.
+
+        A segment whose adopted attempt wrote nothing while another attempt did (a writer and
+        its adopter disagreeing on the attempt) is refused: committing it would delete the
+        segment's rows and add none.
+        """
+        found = self._files(f"run-{self.run_id}")
+        paths = []
+        for segment in self.adopted:
+            mine = [p for p in found if f"/{self._adopted_dir(segment)}/" in p]
+            base = self.segment_dir(segment, 0)
+            if not mine and any(f"/{base}/" in p or f"/{base}-a" in p for p in found):
+                raise DataMismatch(
+                    f"segment {segment.start}..{segment.end} was adopted as attempt "
+                    f"{self.attempts[segment]}, which wrote no files, but another attempt did"
+                )
+            paths += mine
+        return paths
 
     def _add_series(self, commit: dict[str, str]) -> int:
         table = self.table()
