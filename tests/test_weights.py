@@ -127,6 +127,21 @@ def test_only_keys_replaces_just_those_polygons(make_catalog):
         revision.write(weights([("b2", 1, 1, 0.5)]))
 
 
+def test_a_revision_that_only_drops_polygons_deletes_their_rows(make_catalog):
+    WeightsDatasets(make_catalog, "p", NAMES).write(weights([("b1", 0, 0, 1.0), ("b3", 2, 2, 1.0)]))
+    none = weights([("b3", 2, 2, 1.0)]).slice(0, 0)
+    WeightsDatasets(make_catalog, "p", NAMES, only_keys=["b3"]).write(none)
+    assert stored(make_catalog)["location_key"].to_pylist() == ["b1"]
+
+
+def test_a_layer_snapshot_is_one_layers(make_catalog):
+    store = WeightsDatasets(make_catalog, "p", NAMES, layer_snapshot=1)
+    both = pa.concat_tables([weights([("b1", 0, 0, 1.0)]),
+                             weights([("u1", 0, 0, 1.0)], layer="public.hucs")])  # fmt: skip
+    with pytest.raises(DataMismatch, match="one layer at a time"):
+        store.write(both)
+
+
 def test_a_layer_in_another_project(make_catalog):
     store = WeightsDatasets(make_catalog, "p", NAMES)
     store.write(weights([("u1", 0, 0, 1.0)], layer="public.hucs"))

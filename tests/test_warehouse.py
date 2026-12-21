@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pyarrow as pa
 import pytest
 from pyiceberg.catalog.sql import SqlCatalog
+from pyiceberg.exceptions import CommitFailedException
 from pyiceberg.expressions import EqualTo
 
 from teehr_core import warehouse as wh
@@ -182,6 +183,17 @@ def test_commit_files_replaces_only_the_filter(table) -> None:
     path = wh.write_file(table, rows(("a", 0, 10.0)), "part-a.parquet")
     wh.commit_files(table, [path], overwrite_filter=EqualTo("series_key", "a"))
     assert stored(table) == [("a", 0, 10.0), ("b", 0, 2.0)]
+
+
+def test_commit_files_by_two_writers_at_once_fails_the_second(catalog, table) -> None:
+    """A commit that conflicts fails rather than being rebased by PyIceberg's retry, which
+    would keep the first writer's rows beside the second's."""
+    late = catalog.load_table(table.name())  # loaded before the first writer commits
+    wh.commit_files(table, [wh.write_file(table, rows(("a", 0, 1.0)), "part-a.parquet")])
+    path = wh.write_file(late, rows(("a", 0, 2.0)), "part-b.parquet")
+    with pytest.raises(CommitFailedException):
+        wh.commit_files(late, [path])
+    assert stored(catalog.load_table(table.name())) == [("a", 0, 1.0)]
 
 
 def test_writes_carry_the_producer(table) -> None:

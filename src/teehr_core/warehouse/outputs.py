@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -27,7 +28,14 @@ import pyarrow as pa
 import pyarrow.compute as pc
 from pyarrow import fs
 from pyiceberg.exceptions import CommitFailedException
-from pyiceberg.expressions import And, BooleanExpression, GreaterThanOrEqual, In, LessThanOrEqual
+from pyiceberg.expressions import (
+    AlwaysFalse,
+    And,
+    BooleanExpression,
+    GreaterThanOrEqual,
+    In,
+    LessThanOrEqual,
+)
 from pyiceberg.io.pyarrow import PyArrowFileIO
 from pyiceberg.table import Table
 
@@ -62,8 +70,11 @@ class TimeseriesOutputs:
       0 (one folder per segment) when nothing else can be writing it.
     - ``keys``: the location keys the run computes, added as series at the commit.
     - ``only_keys``: replace only ``keys``' rows in the run's steps (a recompute of some
-      polygons); by default every series' rows there are replaced, so a polygon that left the
-      layer leaves none behind.
+      polygons; rows for other keys are refused); by default every series' rows there are
+      replaced, so a polygon that left the layer leaves none behind.
+    - ``step``: the source's step (a repo's ``time_step``): run steps this far apart are
+      consecutive, so the rows between them are replaced as one range and files wholly inside
+      are dropped, not rewritten. Without it only the run's exact steps are replaced.
     - ``properties``: the commit's lineage (repo and snapshot, grid, layer, weights), with
       ``producer``.
 
@@ -77,6 +88,7 @@ class TimeseriesOutputs:
     producer: str = ""
     keys: Sequence[str] = ()
     only_keys: bool = False
+    step: timedelta | None = None
     properties: dict[str, str] = field(default_factory=dict)
     attempt: int = 0
     adopted: dict[Any, Any] = field(default_factory=dict, repr=False, compare=False)
@@ -84,6 +96,12 @@ class TimeseriesOutputs:
     written: Written | None = field(default=None, repr=False, compare=False)
     _table: Table | None = field(default=None, repr=False, compare=False)
     _loaded: float = field(default=0.0, repr=False, compare=False)
+    # A commit was sent and its outcome isn't known (the catalog may have taken it).
+    _unsure: bool = field(default=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.only_keys and not self.keys:
+            raise ValueError("only_keys needs the keys whose rows are replaced")
 
     def __getstate__(self) -> dict[str, Any]:
         return {**self.__dict__, "adopted": {}, "attempts": {}, "_table": None, "_loaded": 0.0}
@@ -102,7 +120,9 @@ class TimeseriesOutputs:
 
         The attempt is this writer's unless given; attempt 0 has no suffix.
         """
-        folder = f"run-{self.run_id}/segment-{segment.start:%Y%m%d%H}-{segment.end:%Y%m%d%H}"
+        folder = (
+            f"run-{self.run_id}/segment-{segment.start:%Y%m%dT%H%M%S}-{segment.end:%Y%m%dT%H%M%S}"
+        )
         attempt = self.attempt if attempt is None else attempt
         return f"{folder}-a{attempt}" if attempt else folder
 
@@ -118,6 +138,10 @@ class TimeseriesOutputs:
         rows = rows.rename_columns(
             ["series_key" if c == "location_key" else c for c in rows.column_names]
         )
+        if self.only_keys:
+            keys = pa.array(list(self.keys), pa.string())
+            if pc.any(pc.invert(pc.is_in(rows["series_key"], keys))).as_py():
+                raise DataMismatch("rows for keys outside keys would add to those series' rows")
         typed = check(rows, target, timezone="UTC")
         typed = typed.sort_by([(k, "ascending") for k in key_columns(target)])
         column = _time_column(target)
@@ -144,14 +168,17 @@ class TimeseriesOutputs:
         for tried in range(COMMIT_TRIES):
             self._table = None  # fresh metadata and credentials
             table = self.table()
-            where = _steps_filter(_time_column(table), times)
+            where = _steps_filter(_time_column(table), times, self.step)
             if self.only_keys:
                 where = And(where, In(term="series_key", literals=list(self.keys)))
             try:
                 added = self._add_series(commit)
+                self._unsure = True
                 snapshot = commit_files(table, paths, where, commit)
+                self._unsure = False
                 break
             except CommitFailedException:
+                self._unsure = False  # refused: nothing was committed
                 if tried == COMMIT_TRIES - 1:
                     raise
         current = table.current_snapshot()
@@ -166,8 +193,13 @@ class TimeseriesOutputs:
         )
 
     def discard(self) -> None:
-        """Delete the run's files that weren't committed, other attempts' included."""
-        keep = {self._adopted_dir(s) for s in self.adopted} if self.written else set()
+        """Delete the run's files that weren't committed, other attempts' included.
+
+        When a commit's outcome isn't known, the adopted files stay: the table may refer to them
+        (orphan cleanup removes them if it doesn't).
+        """
+        committed = self.written or self._unsure
+        keep = {self._adopted_dir(s) for s in self.adopted} if committed else set()
         for path in self._files(f"run-{self.run_id}"):
             if not any(f"/{d}/" in path for d in keep):
                 self.table().io.delete(path)
@@ -239,16 +271,19 @@ def _times(steps: list[Any]) -> pa.Array:
     return pc.unique(times.cast(pa.timestamp("us", "UTC"))).sort()
 
 
-def _steps_filter(column: str, times: pa.Array) -> BooleanExpression:
+def _steps_filter(column: str, times: pa.Array, step: timedelta | None) -> BooleanExpression:
     """Return a filter for rows at ``times``.
 
-    Consecutive steps are one range, so files wholly inside are dropped, not rewritten; a gap
-    (steps not in the run) splits the ranges.
+    With the source's ``step``, steps that far apart are one range, so files wholly inside are
+    dropped, not rewritten; a wider gap (steps not in the run) splits the ranges. Without it,
+    only the exact times.
     """
+    if len(times) == 0:
+        return AlwaysFalse()
+    if step is None:
+        return In(term=column, literals=[t.isoformat() for t in times.to_pylist()])
     stamps = times.cast(pa.int64()).to_numpy()
-    gaps = np.diff(stamps)
-    step = gaps.min() if len(gaps) else 0
-    breaks = np.flatnonzero(gaps > step) + 1
+    breaks = np.flatnonzero(np.diff(stamps) > step // timedelta(microseconds=1)) + 1
     clauses: list[BooleanExpression] = []
     for run in np.split(np.arange(len(stamps)), breaks):
         lo, hi = times[int(run[0])].as_py(), times[int(run[-1])].as_py()

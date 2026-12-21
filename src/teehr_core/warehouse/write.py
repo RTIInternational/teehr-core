@@ -268,9 +268,13 @@ def commit_files(
     """Replace rows with those of files :func:`write_file` wrote, in one transaction.
 
     Replaces the rows ``overwrite_filter`` keeps (all, when None). Returns the new snapshot's id.
+    A conflicting commit fails (``CommitFailedException``) rather than being rebased by
+    PyIceberg's retry, which would keep the other writer's rows beside these.
     """
-    with replacing(), table.transaction() as tx:
+    once = _no_retries(table)
+    with replacing(), once.transaction() as tx:
         tx.delete(overwrite_filter or AlwaysTrue(), snapshot_properties=properties or {})
         if paths:
             tx.add_files(paths, snapshot_properties=properties or {})
+    table.metadata, table.metadata_location = once.metadata, once.metadata_location
     return _snapshot_id(table)

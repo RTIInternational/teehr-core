@@ -222,8 +222,14 @@ def test_adopting_an_attempt_that_wrote_nothing_is_refused(make_catalog):
 def test_attempt_zero_keeps_one_folder_per_segment(make_catalog):
     seg = Segment(T0, T0 + timedelta(hours=1))
     o = outputs_for(make_catalog, run_id="r")
-    assert o.segment_dir(seg) == "run-r/segment-2026010100-2026010101"
-    assert o.segment_dir(seg, 3) == "run-r/segment-2026010100-2026010101-a3"
+    assert o.segment_dir(seg) == "run-r/segment-20260101T000000-20260101T010000"
+    assert o.segment_dir(seg, 3) == "run-r/segment-20260101T000000-20260101T010000-a3"
+
+
+def test_segments_within_an_hour_have_their_own_folders(make_catalog):
+    o = outputs_for(make_catalog, run_id="r")
+    quarter = timedelta(minutes=15)
+    assert o.segment_dir(Segment(T0, T0)) != o.segment_dir(Segment(T0 + quarter, T0 + quarter))
 
 
 def test_a_polygon_that_left_the_layer_leaves_no_rows_in_the_run(make_catalog):
@@ -249,6 +255,16 @@ def test_a_key_set_recompute_replaces_only_those_keys(make_catalog):
     assert values == {"a": {1.0}, "b": {2.0}}
 
 
+def test_a_key_set_recompute_refuses_other_keys(make_catalog):
+    with pytest.raises(ValueError, match="only_keys needs the keys"):
+        outputs_for(make_catalog, only_keys=True)
+    seg = Segment(T0, T0)
+    o = outputs_for(make_catalog, keys=["b"], only_keys=True)
+    o.start(seg)
+    with pytest.raises(wh.DataMismatch, match="outside keys"):
+        o.add(seg, 0, block(["a", "b"], [T0]))
+
+
 def test_scattered_steps_touch_only_their_files(make_catalog):
     """A scheduled run of a few revised days drops those days' files, not the month's."""
     days = [Segment(datetime(2026, 1, d), datetime(2026, 1, d, 23)) for d in range(1, 11)]
@@ -256,11 +272,38 @@ def test_scattered_steps_touch_only_their_files(make_catalog):
     before = data_files(make_catalog)
     assert len(before) == 10
     revised = [days[2], days[6]]
-    run(outputs_for(make_catalog, keys=["a"]), [(s, hours(s.start, 24)) for s in revised], ["a"],
-        value=5.0)  # fmt: skip
+    revise = outputs_for(make_catalog, keys=["a"], step=timedelta(hours=1))
+    run(revise, [(s, hours(s.start, 24)) for s in revised], ["a"], value=5.0)
     after = data_files(make_catalog)
     assert len(before & after) == 8 and len(after) == 10
     assert stored(make_catalog).num_rows == 240
+
+
+@pytest.mark.parametrize("step", [timedelta(hours=1), None])
+def test_sparse_steps_leave_the_hours_between(make_catalog, step):
+    """A recompute of some hours (e.g. status upgrades) replaces only those hours."""
+    times = hours(T0, 12)
+    run(outputs_for(make_catalog, keys=["a"]), [(Segment(times[0], times[-1]), times)], ["a"])
+    sparse = times[1::4]  # 01:00, 05:00, 09:00
+    o = outputs_for(make_catalog, keys=["a"], step=step)
+    run(o, [(Segment(sparse[0], sparse[-1]), sparse)], ["a"], value=2.0)
+    rows = {r["value_time"].hour: r["value"] for r in stored(make_catalog).to_pylist()}
+    assert rows == {h: 2.0 if h in (1, 5, 9) else 1.0 for h in range(12)}
+
+
+def test_a_commit_of_unknown_outcome_keeps_its_files(make_catalog, monkeypatch):
+    """The catalog took the commit but the answer was lost: the files it refers to stay."""
+    real = out.commit_files
+
+    def lost(*args, **kwargs):
+        real(*args, **kwargs)
+        raise ConnectionError("the catalog's answer was lost")
+
+    monkeypatch.setattr(out, "commit_files", lost)
+    times = hours(T0, 2)
+    with pytest.raises(ConnectionError):
+        run(outputs_for(make_catalog, keys=["a"]), [(Segment(times[0], times[-1]), times)], ["a"])
+    assert stored(make_catalog).num_rows == 2  # every file the table refers to is there
 
 
 def test_forecasts_replace_their_issue_times(make_catalog):

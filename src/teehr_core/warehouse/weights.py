@@ -92,10 +92,18 @@ class WeightsDatasets:
         return data.add_column(1, "layer", pa.array([layer] * n, pa.string()))
 
     def write(self, weights: pa.Table) -> None:
-        """Replace the weights of each (grid, layer) in ``weights``, one commit per dataset."""
-        pairs = weights.group_by(["grid_name", "layer"]).aggregate([]).to_pylist()
-        for pair in pairs:
-            grid_name, layer = pair["grid_name"], pair["layer"]
+        """Replace the weights of each (grid, layer) in ``weights``, one commit per dataset.
+
+        With ``only_keys``, every named pair is written, so a revision that only drops polygons
+        deletes their rows.
+        """
+        found = weights.group_by(["grid_name", "layer"]).aggregate([]).to_pylist()
+        pairs = {(p["grid_name"], p["layer"]) for p in found}
+        if self.only_keys is not None:
+            pairs |= set(self.names)
+        if self.layer_snapshot is not None and len({layer for _, layer in pairs}) > 1:
+            raise DataMismatch("layer_snapshot is one layer's: write one layer at a time")
+        for grid_name, layer in sorted(pairs):
             mask = pc.and_(pc.equal(weights["grid_name"], grid_name),
                            pc.equal(weights["layer"], layer))  # fmt: skip
             self.snapshots[(grid_name, layer)] = self._write(grid_name, layer, weights.filter(mask))
@@ -119,7 +127,7 @@ class WeightsDatasets:
             )
         if self.only_keys is not None:
             allowed = pa.array(list(self.only_keys), pa.string())
-            if not pc.all(pc.is_in(rows["location_key"], allowed)).as_py():
+            if pc.any(pc.invert(pc.is_in(rows["location_key"], allowed))).as_py():
                 raise DataMismatch(
                     "Weights rows for polygons outside only_keys would duplicate their rows"
                 )
