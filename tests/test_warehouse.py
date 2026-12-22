@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pyarrow as pa
 import pytest
 from pyiceberg.catalog.sql import SqlCatalog
+from pyiceberg.exceptions import CommitFailedException
 from pyiceberg.expressions import EqualTo
 
 from teehr_core import warehouse as wh
@@ -184,6 +185,17 @@ def test_commit_files_replaces_only_the_filter(table) -> None:
     assert stored(table) == [("a", 0, 10.0), ("b", 0, 2.0)]
 
 
+def test_commit_files_by_two_writers_at_once_fails_the_second(catalog, table) -> None:
+    """A commit that conflicts fails rather than being rebased by PyIceberg's retry, which
+    would keep the first writer's rows beside the second's."""
+    late = catalog.load_table(table.name())  # loaded before the first writer commits
+    wh.commit_files(table, [wh.write_file(table, rows(("a", 0, 1.0)), "part-a.parquet")])
+    path = wh.write_file(late, rows(("a", 0, 2.0)), "part-b.parquet")
+    with pytest.raises(CommitFailedException):
+        wh.commit_files(late, [path])
+    assert stored(catalog.load_table(table.name())) == [("a", 0, 1.0)]
+
+
 def test_writes_carry_the_producer(table) -> None:
     wh.upsert(table, rows(("a", 0, 1.0)), {wh.PRODUCER: "flow:usgs"})
     summary = table.refresh().current_snapshot().summary
@@ -335,3 +347,21 @@ def test_state_round_trips_through_json(table) -> None:
 def test_month_range_crosses_years() -> None:
     low, high = datetime(2025, 11, 30, tzinfo=UTC), datetime(2026, 2, 1, tzinfo=UTC)
     assert month_range(low, high) == ["2025-11", "2025-12", "2026-01", "2026-02"]
+
+
+def test_file_writer_fills_each_file_across_tables(tmp_path) -> None:
+    import pyarrow.parquet as pq
+    from pyiceberg.catalog.sql import SqlCatalog
+
+    from teehr_core.warehouse.write import FileWriter
+
+    catalog = SqlCatalog("t", uri=f"sqlite:///{tmp_path}/c.db", warehouse=f"file://{tmp_path}/w")
+    catalog.create_namespace("p")
+    table = catalog.create_table(("p", "t"), schema=pa.schema([("x", pa.int64())]))
+    with FileWriter(table, rows_per_file=5) as files:
+        for start in range(0, 12, 2):  # six tables of two rows
+            files.write(pa.table({"x": pa.array([start, start + 1], pa.int64())}))
+    counts = [pq.read_table(p.removeprefix("file://")).num_rows for p in files.paths]
+    assert counts == [5, 5, 2]
+    read = pa.concat_tables(pq.read_table(p.removeprefix("file://")) for p in files.paths)
+    assert read["x"].to_pylist() == list(range(12))  # in order

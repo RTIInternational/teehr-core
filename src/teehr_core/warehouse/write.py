@@ -7,8 +7,10 @@ lineage). Catalog errors (a refused commit, a conflict) are PyIceberg's own.
 """
 
 import contextlib
+import uuid
 import warnings
 from collections.abc import Iterator
+from typing import Any
 
 import pyarrow as pa
 import pyarrow.compute as pc
@@ -183,20 +185,78 @@ def merge(
     return _snapshot_id(table)
 
 
+def _data_path(table: Table, file_name: str) -> str:
+    return f"{table.metadata.location.rstrip('/')}/data/{file_name}"
+
+
+def _row_group_rows(table: Table) -> int:
+    limit = "write.parquet.row-group-limit"
+    return int(table.properties.get(limit, LAYOUT_DEFAULTS[limit]))
+
+
 def write_file(table: Table, data: pa.Table, file_name: str) -> str:
     """Write rows as a Parquet file in the table's data location; return its path.
 
     The file isn't part of the table until :func:`commit_files` adds it.
     """
-    path = f"{table.metadata.location.rstrip('/')}/data/{file_name}"
-    rows = int(
-        table.properties.get(
-            "write.parquet.row-group-limit", LAYOUT_DEFAULTS["write.parquet.row-group-limit"]
-        )
-    )
+    path = _data_path(table, file_name)
     with table.io.new_output(path).create(overwrite=True) as out:
-        pq.write_table(data, out, row_group_size=rows, compression="zstd")
+        pq.write_table(data, out, row_group_size=_row_group_rows(table), compression="zstd")
     return path
+
+
+class FileWriter:
+    """Rows written in order as Parquet files of ``rows_per_file`` rows in the table's data folder.
+
+    Each table written fills the open file before the next one starts, so files reach their size
+    however small the tables are (e.g. the sorted chunks of a rewrite), and memory holds only the
+    table being written. ``paths`` lists every file opened, finished or not; none is part of the
+    table until :func:`commit_files` adds it.
+    """
+
+    def __init__(self, table: Table, rows_per_file: int) -> None:
+        self.table, self.rows_per_file = table, rows_per_file
+        self.paths: list[str] = []
+        self._schema: pa.Schema | None = None
+        self._out: Any = None
+        self._writer: pq.ParquetWriter | None = None
+        self._rows = 0
+
+    def write(self, data: pa.Table) -> None:
+        """Append ``data`` to the open file, starting new files as each fills."""
+        if self._schema is not None and data.schema != self._schema:
+            data = data.cast(self._schema)
+        start = 0
+        while start < data.num_rows:
+            writer = self._writer or self._open(data.schema)
+            take = min(self.rows_per_file - self._rows, data.num_rows - start)
+            writer.write_table(data.slice(start, take), row_group_size=_row_group_rows(self.table))
+            self._rows += take
+            start += take
+            if self._rows >= self.rows_per_file:
+                self.close()
+
+    def _open(self, schema: pa.Schema) -> pq.ParquetWriter:
+        path = _data_path(self.table, f"{uuid.uuid4()}.parquet")
+        self.paths.append(path)
+        self._schema = schema
+        self._out = self.table.io.new_output(path).create(overwrite=True)
+        self._writer = pq.ParquetWriter(self._out, schema, compression="zstd")
+        self._rows = 0
+        return self._writer
+
+    def close(self) -> None:
+        """Finish the open file, if any."""
+        if self._writer is not None:
+            self._writer.close()
+            self._out.close()
+            self._writer, self._out = None, None
+
+    def __enter__(self) -> "FileWriter":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
 
 def commit_files(
@@ -208,9 +268,13 @@ def commit_files(
     """Replace rows with those of files :func:`write_file` wrote, in one transaction.
 
     Replaces the rows ``overwrite_filter`` keeps (all, when None). Returns the new snapshot's id.
+    A conflicting commit fails (``CommitFailedException``) rather than being rebased by
+    PyIceberg's retry, which would keep the other writer's rows beside these.
     """
-    with replacing(), table.transaction() as tx:
+    once = _no_retries(table)
+    with replacing(), once.transaction() as tx:
         tx.delete(overwrite_filter or AlwaysTrue(), snapshot_properties=properties or {})
         if paths:
             tx.add_files(paths, snapshot_properties=properties or {})
+    table.metadata, table.metadata_location = once.metadata, once.metadata_location
     return _snapshot_id(table)
