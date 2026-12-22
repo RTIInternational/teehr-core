@@ -9,8 +9,9 @@ import pytest
 
 pytest.importorskip("pandas")
 pytest.importorskip("h5py")
+pytest.importorskip("numcodecs")
 
-from teehr_core.fetch import nrds, nwm, nwps, usgs
+from teehr_core.fetch import geoglows, nrds, nwm, nwps, usgs
 from teehr_core.model.dataset_types import arrow_schema, timeseries_columns
 from tests.test_fetch_nwm import DAY, channel_rt
 from tests.test_fetch_nwm import bucket as bucket
@@ -56,8 +57,27 @@ def nrds_rows(_store):
     return nrds, rows, ["reference_time"]
 
 
+def geoglows_rows(_store):
+    from tests.test_fetch_geoglows import DAY as GEOGLOWS_DAY
+    from tests.test_fetch_geoglows import NAME, zarr
+
+    objects: dict[str, bytes] = {}
+    zarr(objects)
+    original = geoglows._get
+    geoglows._get = lambda url: objects[url.removeprefix(f"{geoglows.URL}/")]
+    try:
+        opened = geoglows.open_forecast(geoglows.Forecast(NAME, GEOGLOWS_DAY))
+    finally:
+        geoglows._get = original
+    body = objects[f"{NAME}/Qout/0.0.0"]
+    rows = geoglows.chunk_rows(
+        opened, body, 2, geoglows.np.array([0, 1]), ["710000003", "710000001"]
+    )
+    return geoglows, rows, ["reference_time"]
+
+
 @pytest.mark.parametrize(
-    "case", [usgs_rows, nwm_forecast_rows, nwm_analysis_rows, nwps_rows, nrds_rows]
+    "case", [usgs_rows, nwm_forecast_rows, nwm_analysis_rows, nwps_rows, nrds_rows, geoglows_rows]
 )
 def test_rows_are_v1_timeseries_rows(case, bucket, units):
     source, rows, optional = case(bucket)

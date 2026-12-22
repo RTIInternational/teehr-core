@@ -24,8 +24,9 @@ dependencies = [
 engine = ["duckdb>=1.2"]
 # The warehouse rules on Iceberg tables (teehr_core.warehouse): writers and change detection.
 iceberg = ["pyiceberg[pyarrow,pyiceberg-core]>=0.12,<0.13"]
-# Sources of observations and model outputs (teehr_core.fetch): USGS and NWM.
-fetch = ["dataretrieval>=1.3,<2", "pandas>=2.2", "h5py>=3.10"]
+# Sources of observations and model outputs (teehr_core.fetch): USGS, NWM (NetCDF via h5py),
+# GEOGLOWS (zarr chunks via numcodecs).
+fetch = ["dataretrieval>=1.3,<2", "pandas>=2.2", "h5py>=3.10", "numcodecs>=0.13"]
 # Geometry hashes for layers and weights (teehr_core.model.geometry).
 geometry = ["shapely>=2.1,<3"]
 
@@ -89,6 +90,7 @@ plugins = ["pydantic.mypy"]
 [[tool.mypy.overrides]]
 module = [
     "pyarrow", "pyarrow.*", "pandas", "pandas.*", "dataretrieval", "dataretrieval.*", "h5py", "shapely",
+    "numcodecs",
 ]
 ignore_missing_imports = true
 
