@@ -11,4 +11,5 @@ scheduled flow or a person's notebook.
 - :mod:`.nwm`: NWM operational streamflow forecasts and analyses at reaches (NOAA's GCS bucket).
 - :mod:`.nwps`: RFC streamflow forecasts at gauges (the NWS National Water Prediction Service API).
 - :mod:`.nrds`: NextGen Research DataStream streamflow forecasts at reaches (its public S3 bucket).
+- :mod:`.geoglows`: GEOGLOWS v2 streamflow forecasts at rivers (its public S3 bucket's zarrs).
 """
