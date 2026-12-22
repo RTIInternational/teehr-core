@@ -43,7 +43,9 @@ import pyarrow as pa
 logger = logging.getLogger(__name__)
 
 BUCKET = "geoglows-v2-forecasts"
-URL = f"https://{BUCKET}.s3.amazonaws.com"
+#: The dual-stack endpoint, so a host with IPv6 egress reads over it (in AWS, skipping a
+#: NAT gateway's per-GB charge); the bucket is in us-west-2.
+URL = f"https://{BUCKET}.s3.dualstack.us-west-2.amazonaws.com"
 #: The unit of ``value``.
 UNIT = "m3/s"
 #: The high-resolution member: hourly, to 10 days.
