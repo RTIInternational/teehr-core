@@ -39,8 +39,16 @@ from pyiceberg.expressions import (
 from pyiceberg.io.pyarrow import PyArrowFileIO
 from pyiceberg.table import Table
 
-from teehr_core.warehouse.conform import DataMismatch, conform
-from teehr_core.warehouse.ingest import TIMESERIES, TYPE, Written, any_of, check, columns_of
+from teehr_core.warehouse.conform import DataMismatch, conform, in_key_order
+from teehr_core.warehouse.ingest import (
+    TIMESERIES,
+    TYPE,
+    Written,
+    any_of,
+    check,
+    columns_of,
+    empty_series_keys,
+)
 from teehr_core.warehouse.write import (
     PRODUCER,
     RELOAD_EVERY,
@@ -142,13 +150,25 @@ class TimeseriesOutputs:
             keys = pa.array(list(self.keys), pa.string())
             if pc.any(pc.invert(pc.is_in(rows["series_key"], keys))).as_py():
                 raise DataMismatch("rows for keys outside keys would add to those series' rows")
-        typed = check(rows, target, timezone="UTC")
-        typed = typed.sort_by([(k, "ascending") for k in key_columns(target)])
-        column = _time_column(target)
-        stamps = pc.strftime(typed[column], format="%Y-%m", locale="C")
+        key = key_columns(target)
+        typed = conform(rows, columns_of(target), timezone="UTC")
+        # teehr-icechunk's kernel makes rows in key order: then no sort, and no key repeats
+        if in_key_order(typed, key):
+            blank = empty_series_keys(typed)
+            if blank:
+                raise DataMismatch(f"{blank} rows have an empty series key")
+        else:
+            typed = check(typed, target).sort_by([(k, "ascending") for k in key])
+        if typed.num_rows == 0:
+            return
+        times = typed[_time_column(target)]
+        prefix = f"{self.segment_dir(segment)}/part-{part:05d}"
+        if (month := _month(times, "min")) == _month(times, "max"):
+            write_file(target, typed, f"{prefix}-{month}.parquet")
+            return
+        stamps = pc.strftime(times, format="%Y-%m", locale="C")
         for month in pc.unique(stamps).to_pylist():
-            name = f"{self.segment_dir(segment)}/part-{part:05d}-{month}.parquet"
-            write_file(target, typed.filter(pc.equal(stamps, month)), name)
+            write_file(target, typed.filter(pc.equal(stamps, month)), f"{prefix}-{month}.parquet")
 
     def adopt(self, segment: Any, steps: Any, attempt: int | None = None) -> None:
         """Take a finished segment's files, holding ``steps``, into the commit.
@@ -258,6 +278,11 @@ def _time_column(table: Table) -> str:
     """Return the partition column: issue time for forecasts, else value time."""
     names = {f.name for f in table.schema().fields}
     return "reference_time" if "reference_time" in names else "value_time"
+
+
+def _month(times: pa.ChunkedArray, which: str) -> str:
+    """Return the UTC month (YYYY-MM) of the earliest (``"min"``) or latest (``"max"``) time."""
+    return str(pc.strftime(pc.min_max(times)[which], format="%Y-%m", locale="C").as_py())
 
 
 def _times(steps: list[Any]) -> pa.Array:

@@ -365,3 +365,23 @@ def test_file_writer_fills_each_file_across_tables(tmp_path) -> None:
     assert counts == [5, 5, 2]
     read = pa.concat_tables(pq.read_table(p.removeprefix("file://")) for p in files.paths)
     assert read["x"].to_pylist() == list(range(12))  # in order
+
+
+@pytest.mark.parametrize(("data", "ordered"), [
+    (rows(("a", 0, 1.0), ("a", 1, 1.0), ("b", 0, 1.0)), True),
+    (rows(("a", 0, 1.0)), True),
+    (rows(("a", 1, 1.0), ("b", 0, 1.0), ("a", 0, 1.0)), False),  # out of order
+    (rows(("a", 0, 1.0), ("a", 0, 2.0)), False),  # a key repeated
+])  # fmt: skip
+def test_in_key_order(data, ordered) -> None:
+    assert wh.in_key_order(data, KEY) is ordered
+    if ordered:
+        assert wh.duplicate_keys(data, KEY) == 0
+
+
+def test_in_key_order_skips_all_null_key_columns() -> None:
+    data = rows(("a", 0, 1.0), ("b", 0, 1.0))
+    assert wh.in_key_order(data.append_column("member", pa.nulls(2, pa.string())),
+                           [*KEY, "member"])  # fmt: skip
+    assert not wh.in_key_order(data.append_column("member", pa.array([None, "m"])),
+                               [*KEY, "member"])  # fmt: skip

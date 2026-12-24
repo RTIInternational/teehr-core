@@ -26,6 +26,29 @@ def duplicate_keys(data: pa.Table, key_columns: list[str]) -> int:
     return pc.sum(pc.greater(counts.column("count_all"), 1)).as_py() or 0
 
 
+def in_key_order(data: pa.Table, key_columns: list[str]) -> bool:
+    """Whether ``data``'s rows are in ascending key order with no key repeated.
+
+    Much cheaper than a sort or :func:`duplicate_keys`. All-null key columns are skipped; a key
+    column with some nulls answers False.
+    """
+    n = data.num_rows
+    if n < 2:
+        return True
+    less = equal = None
+    for name in key_columns:
+        column = data.column(name)
+        if column.null_count == n:
+            continue
+        if column.null_count:
+            return False
+        a, b = column.slice(0, n - 1), column.slice(1)
+        lt, eq = pc.less(a, b), pc.equal(a, b)
+        less = lt if less is None else pc.or_(less, pc.and_(equal, lt))
+        equal = eq if equal is None else pc.and_(equal, eq)
+    return less is not None and pc.all(less).as_py()
+
+
 def keep_unprovided(
     data: pa.Table, current: pa.Table, key_columns: list[str], provided: list[str]
 ) -> pa.Table:

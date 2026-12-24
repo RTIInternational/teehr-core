@@ -86,12 +86,17 @@ def check(data: pa.Table, table: Table, timezone: str | None = None) -> pa.Table
     repeated = duplicate_keys(typed, key_columns(table))
     if repeated:
         problems.append(f"{repeated} key values occur more than once")
-    blank = pc.sum(pc.equal(typed["series_key"], "")).as_py() or 0
+    blank = empty_series_keys(typed)
     if blank:
         problems.append(f"{blank} rows have an empty series key")
     if problems:
         raise DataMismatch("; ".join(problems))
     return typed
+
+
+def empty_series_keys(data: pa.Table) -> int:
+    """How many of ``data``'s rows have an empty series key."""
+    return pc.sum(pc.equal(data["series_key"], "")).as_py() or 0
 
 
 def location_keys(
