@@ -282,7 +282,7 @@ def _time_column(table: Table) -> str:
 
 def _month(times: pa.ChunkedArray, which: str) -> str:
     """Return the UTC month (YYYY-MM) of the earliest (``"min"``) or latest (``"max"``) time."""
-    return pc.strftime(pc.min_max(times)[which], format="%Y-%m", locale="C").as_py()
+    return str(pc.strftime(pc.min_max(times)[which], format="%Y-%m", locale="C").as_py())
 
 
 def _times(steps: list[Any]) -> pa.Array:
