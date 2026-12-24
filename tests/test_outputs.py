@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from pyiceberg.catalog.sql import SqlCatalog
 from pyiceberg.exceptions import CommitFailedException
@@ -337,3 +338,41 @@ def test_rows_that_dont_fit_are_refused(make_catalog):
     o.start(seg)
     with pytest.raises(wh.DataMismatch, match="not in the dataset"):
         o.add(seg, 0, block(["a"], [T0]).append_column("variable_name", pa.array(["x"])))
+
+
+def by_key(keys, times, value=1.0):
+    """A block of zonal rows in key order (zone by zone), as teehr-icechunk's kernel makes them."""
+    return pa.table({
+        "location_key": [k for k in keys for _ in times],
+        "value_time": pa.array([t for _ in keys for t in times], pa.timestamp("ns")),
+        "value": pa.array([value] * (len(keys) * len(times)), pa.float32()),
+    })  # fmt: skip
+
+
+@pytest.mark.parametrize("make_block", [block, by_key])
+def test_rows_are_stored_in_key_order_one_file_per_month(make_catalog, make_block):
+    times = hours(datetime(2026, 1, 31, 22), 4)  # two hours in January, two in February
+    for span, files in ((times[:2], 1), (times, 2)):
+        seg = Segment(span[0], span[-1])
+        o = outputs_for(make_catalog, keys=["a", "b"])
+        o.start(seg)
+        o.add(seg, 0, make_block(["a", "b"], span))
+        assert len(o._files(o.segment_dir(seg))) == files
+        o.discard()
+    run(outputs_for(make_catalog, keys=["a", "b"]), [(Segment(times[0], times[-1]), times)],
+        ["a", "b"])  # fmt: skip
+    assert stored(make_catalog).num_rows == 8
+    for path in data_files(make_catalog):
+        part = pq.read_table(path.removeprefix("file://"))
+        assert wh.in_key_order(part, ["series_key", "value_time"])
+
+
+@pytest.mark.parametrize("make_block", [block, by_key])
+def test_blocks_with_bad_keys_are_refused(make_catalog, make_block):
+    seg = Segment(T0, T0)
+    o = outputs_for(make_catalog)
+    o.start(seg)
+    with pytest.raises(wh.DataMismatch, match="empty series key"):
+        o.add(seg, 0, make_block(["", "a"], [T0]))
+    with pytest.raises(wh.DataMismatch, match="more than once"):
+        o.add(seg, 0, make_block(["a", "a"], [T0]))

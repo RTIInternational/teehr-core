@@ -24,6 +24,7 @@ from teehr_core.warehouse.conform import (
     DataMismatch,
     conform,
     duplicate_keys,
+    in_key_order,
     keep_unprovided,
     prepare_layer,
 )
@@ -78,6 +79,7 @@ __all__ = [
     "conform",
     "duplicate_keys",
     "iceberg_schema",
+    "in_key_order",
     "insert_missing",
     "keep_unprovided",
     "key_columns",
